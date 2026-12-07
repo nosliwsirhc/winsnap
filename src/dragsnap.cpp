@@ -161,7 +161,9 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
     if (winDelta > 0 && m_activeZone.isEmpty())
         m_grabOffset = sample.cursorPos - winPos;
 
-    if (winDelta == 0 && isReleasedByOffset(winPos, sample.cursorPos)) {
+    // When the Hyprland event plugin is loaded, winsnap_btn_up delivers exact
+    // hardware button release in <1 ms, so heuristic offset divergence is off.
+    if (!m_exactReleaseEvents && winDelta == 0 && isReleasedByOffset(winPos, sample.cursorPos)) {
         commitDrop();
         return;
     }

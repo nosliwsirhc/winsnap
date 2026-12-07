@@ -1,11 +1,33 @@
 #include "daemon.h"
 
+#include <QCoreApplication>
 #include <QDebug>
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QScreen>
 #include <LayerShellQt/Window>
 
 #include "hyprsocket.h"
+
+namespace {
+
+QString findHelperPlugin() {
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        appDir + QStringLiteral("/winsnap-hypr.so"),
+        QDir::cleanPath(appDir + QStringLiteral("/../lib/winsnap/winsnap-hypr.so")),
+        QDir::cleanPath(appDir + QStringLiteral("/../lib64/winsnap/winsnap-hypr.so")),
+        QStringLiteral("/usr/lib/winsnap/winsnap-hypr.so"),
+    };
+    for (const QString &path : candidates) {
+        if (QFileInfo::exists(path))
+            return path;
+    }
+    return {};
+}
+
+} // namespace
 
 DragSnapDaemon::DragSnapDaemon(QObject *parent)
     : QObject(parent), m_cmdSocket(HyprSocket::defaultCommandSocket()),
@@ -64,7 +86,9 @@ DragSnapDaemon::DragSnapDaemon(QObject *parent)
     connect(&m_events, &QLocalSocket::readyRead, this, [this] { handleEventBytes(m_events.readAll()); });
     connect(&m_events, &QLocalSocket::connected, this, [this] {
         m_eventBuffer.clear();
-        m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
+        loadHelperPlugin();
+        if (!m_pluginLoaded)
+            m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
         refreshLayoutContext();
     });
     connect(&m_events, &QLocalSocket::disconnected, this, [this] {
@@ -127,7 +151,9 @@ void DragSnapDaemon::configureLayerShell(QQuickWindow *window, const QString &mo
 }
 
 void DragSnapDaemon::start() {
-    m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
+    loadHelperPlugin();
+    if (!m_pluginLoaded)
+        m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
     refreshLayoutContext();
     connectEventSocket();
 }
@@ -144,6 +170,40 @@ void DragSnapDaemon::stop() {
         HyprSocket::removeMouseHooks(m_cmdSocket);
         m_hooksInstalled = false;
     }
+    unloadHelperPlugin();
+}
+
+void DragSnapDaemon::loadHelperPlugin() {
+    m_pluginPath = findHelperPlugin();
+    if (m_pluginPath.isEmpty() || m_cmdSocket.isEmpty()) {
+        m_pluginLoaded = false;
+        m_controller.setExactReleaseEvents(false);
+        return;
+    }
+
+    const QByteArray resp = HyprSocket::request(m_cmdSocket, QByteArrayLiteral("plugin load ") + m_pluginPath.toUtf8());
+    const QByteArray trimmed = resp.trimmed().toLower();
+    m_pluginLoaded = trimmed == "ok" || trimmed.contains("already loaded") || trimmed.contains("cannot load a plugin twice");
+    m_controller.setExactReleaseEvents(m_pluginLoaded);
+    if (m_pluginLoaded) {
+        if (trimmed == "ok")
+            qInfo().noquote() << QStringLiteral("Winsnap: loaded Hyprland pointer plugin %1").arg(m_pluginPath);
+        if (m_hooksInstalled) {
+            HyprSocket::removeMouseHooks(m_cmdSocket);
+            m_hooksInstalled = false;
+        }
+    } else {
+        qWarning().noquote() << QStringLiteral("Winsnap: helper plugin unavailable (%1); using fallback release detection")
+                                    .arg(QString::fromUtf8(resp.trimmed()));
+    }
+}
+
+void DragSnapDaemon::unloadHelperPlugin() {
+    if (!m_pluginLoaded || m_pluginPath.isEmpty() || m_cmdSocket.isEmpty())
+        return;
+    HyprSocket::request(m_cmdSocket, QByteArrayLiteral("plugin unload ") + m_pluginPath.toUtf8());
+    m_pluginLoaded = false;
+    m_controller.setExactReleaseEvents(false);
 }
 
 void DragSnapDaemon::connectEventSocket() {
@@ -168,18 +228,18 @@ void DragSnapDaemon::handleEventBytes(const QByteArray &chunk) {
 }
 
 void DragSnapDaemon::handleEventLine(const QByteArray &line) {
-    if (line == "custom>>winsnap_down") {
+    if (line == "custom>>winsnap_btn_down" || line == "custom>>winsnap_down") {
         m_mouseDown = true;
         const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
         m_controller.onMouseDown(sample);
-        if (sample.ok && sample.hasWindow && sample.window.floating && sample.window.fullscreen == 0) {
+        if (m_pluginLoaded || (sample.ok && sample.hasWindow && sample.window.floating && sample.window.fullscreen == 0)) {
             if (!m_dragTimer.isActive())
                 m_dragTimer.start();
         }
         return;
     }
 
-    if (line == "custom>>winsnap_up") {
+    if (line == "custom>>winsnap_btn_up" || line == "custom>>winsnap_up") {
         m_mouseDown = false;
         m_dragTimer.stop();
         const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
@@ -189,7 +249,9 @@ void DragSnapDaemon::handleEventLine(const QByteArray &line) {
     }
 
     if (line.startsWith("configreloaded>>")) {
-        m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
+        loadHelperPlugin();
+        if (!m_pluginLoaded)
+            m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
         m_contextDebounce.start();
         return;
     }
@@ -237,7 +299,9 @@ void DragSnapDaemon::syncControllerSettings() {
 }
 
 void DragSnapDaemon::updateWatchTimer() {
-    if (m_dragTimer.isActive()) {
+    // When the Hyprland pointer plugin is loaded, winsnap_btn_down wakes us
+    // immediately on every press so we can sleep at 0% CPU while idle.
+    if (m_pluginLoaded || m_dragTimer.isActive()) {
         m_watchTimer.stop();
         return;
     }

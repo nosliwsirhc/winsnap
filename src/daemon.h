@@ -55,6 +55,8 @@ private:
     void refreshLayoutContext();
     void applySnapshot(const HyprSnapshot &snap);
     void syncControllerSettings();
+    void loadHelperPlugin();
+    void unloadHelperPlugin();
     void pollDragSample();
     void updateWatchTimer();
     void showOverlay(const QString &monitorName, const QRect &monitorBounds, const QString &zoneId,
@@ -79,6 +81,8 @@ private:
 
     QQuickWindow *m_overlayWindow = nullptr;
     QString m_overlayMonitor;
+    QString m_pluginPath;
+    bool m_pluginLoaded = false;
     bool m_hooksInstalled = false;
     bool m_mouseDown = false;
     bool m_hasFloatingOnWorkspace = false;

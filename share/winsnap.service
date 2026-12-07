@@ -5,6 +5,8 @@ After=graphical-session.target
 
 [Service]
 Type=simple
+Environment=QT_ACCESSIBILITY=0
+Environment=QT_LINUX_ACCESSIBILITY_ALWAYS_ON=0
 ExecStart=/usr/bin/env winsnap daemon
 Restart=always
 RestartSec=2

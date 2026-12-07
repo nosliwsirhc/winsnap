@@ -25,6 +25,7 @@ public:
 
     void setLayoutContext(const QVector<MonitorInfo> &monitors, const FrameMetrics &metrics);
     void setHotzoneSizes(int edgeMargin, int cornerSize);
+    void setExactReleaseEvents(bool exact) { m_exactReleaseEvents = exact; }
 
     void onMouseDown(const DragSample &sample);
     void onSample(const DragSample &sample, int elapsedMs = 25);
@@ -52,6 +53,7 @@ private:
     FrameMetrics m_metrics;
     int m_edgeMargin = 24;
     int m_cornerSize = 110;
+    bool m_exactReleaseEvents = false;
 
     bool m_hasBaseline = false;
     WindowInfo m_baselineWindow;
