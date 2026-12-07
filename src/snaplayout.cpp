@@ -197,4 +197,43 @@ QString zoneAtPoint(double nx, double ny) {
     return "center";
 }
 
+QString dragEdgeZone(const QPoint &cursor, const QRect &usableArea, int edgeMargin, int cornerSize) {
+    if (!usableArea.isValid())
+        return {};
+
+    const int edge = qMax(4, edgeMargin);
+    const int corner = qBound(edge, cornerSize, qMin(usableArea.width(), usableArea.height()) / 3);
+
+    const bool nearLeft = cursor.x() <= usableArea.left() + edge;
+    const bool nearRight = cursor.x() >= usableArea.right() - edge;
+    const bool nearTop = cursor.y() <= usableArea.top() + edge;
+    const bool nearBottom = cursor.y() >= usableArea.bottom() - edge;
+
+    const bool inTopCornerBand = cursor.y() <= usableArea.top() + corner;
+    const bool inBottomCornerBand = cursor.y() >= usableArea.bottom() - corner;
+    const bool inLeftCornerBand = cursor.x() <= usableArea.left() + corner;
+    const bool inRightCornerBand = cursor.x() >= usableArea.right() - corner;
+
+    if ((nearLeft && inTopCornerBand) || (nearTop && inLeftCornerBand))
+        return QStringLiteral("top-left");
+    if ((nearRight && inTopCornerBand) || (nearTop && inRightCornerBand))
+        return QStringLiteral("top-right");
+    if ((nearLeft && inBottomCornerBand) || (nearBottom && inLeftCornerBand))
+        return QStringLiteral("bottom-left");
+    if ((nearRight && inBottomCornerBand) || (nearBottom && inRightCornerBand))
+        return QStringLiteral("bottom-right");
+
+    // Dragging straight to the top edge maximizes, matching Windows Aero Snap.
+    if (nearTop)
+        return QStringLiteral("maximize");
+    if (nearLeft)
+        return QStringLiteral("left");
+    if (nearRight)
+        return QStringLiteral("right");
+    if (nearBottom)
+        return QStringLiteral("bottom");
+
+    return {};
+}
+
 } // namespace SnapLayout

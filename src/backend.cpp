@@ -1,7 +1,10 @@
 #include "backend.h"
 
+#include <QEventLoopLocker>
+#include <QProcess>
 #include <QTimer>
 #include <algorithm>
+#include <memory>
 
 namespace {
 
@@ -15,8 +18,14 @@ bool isSpecialWorkspace(const WindowInfo &w) {
 
 } // namespace
 
-Backend::Backend(HyprClient *client, const QString &undoFilePath, QObject *parent)
-    : QObject(parent), m_client(client ? client : new HyprctlClient(this)), m_undo(undoFilePath) {
+Backend::Backend(HyprClient *client, const QString &undoFilePath, QObject *parent, const QString &settingsFilePath)
+    : QObject(parent), m_client(client ? client : new HyprctlClient(this)), m_externalClient(client != nullptr),
+      m_settings(settingsFilePath, this), m_undo(undoFilePath) {
+    if (m_settings.hasCustomGap()) {
+        m_gap = m_settings.gap();
+        m_gapInitialized = true;
+    }
+
     for (const SnapZone &z : SnapLayout::zones()) {
         m_zones.append(QVariantMap{
             {"id", z.id},
@@ -57,6 +66,8 @@ void Backend::refresh() {
     if (m_demoMode)
         return;
     m_client->refresh();
+    if (!m_externalClient)
+        queryDragServiceStatus();
 }
 
 void Backend::applySnapshot(const HyprSnapshot &snapshot) {
@@ -162,7 +173,9 @@ void Backend::loadDemoSnapshot() {
     w3.focusHistoryId = 3;
 
     demo.windows = {w1, w2, w3};
+    m_dragServiceRunning = true;
     applySnapshot(demo);
+    emit settingsChanged();
 }
 
 void Backend::rebuildVisibleWindows() {
@@ -328,10 +341,12 @@ void Backend::updatePreviewRect() {
 
 void Backend::setGap(int gap) {
     const int clamped = qBound(0, gap, 48);
-    if (clamped == m_gap)
+    if (clamped == m_gap && m_gapInitialized)
         return;
     m_gap = clamped;
     m_gapInitialized = true;
+    if (!m_demoMode)
+        m_settings.setGap(m_gap);
     emit settingsChanged();
     updatePreviewRect();
 }
@@ -529,6 +544,65 @@ void Backend::adjustMagneticGap(int delta) {
     emit settingsChanged();
     if (!m_demoMode)
         m_client->setMagneticSnap(m_magneticSnap, m_magneticGap);
+}
+
+void Backend::toggleDragService() {
+    setDragServiceEnabled(!m_dragServiceRunning);
+}
+
+void Backend::setDragServiceEnabled(bool enabled) {
+    if (m_demoMode || m_externalClient) {
+        if (m_dragServiceRunning == enabled)
+            return;
+        m_dragServiceRunning = enabled;
+        emit settingsChanged();
+        setStatus(enabled ? QStringLiteral("service_on") : QStringLiteral("service_off"));
+        return;
+    }
+
+    auto *proc = new QProcess(this);
+    auto locker = std::make_shared<QEventLoopLocker>();
+    connect(proc, &QProcess::finished, this, [this, proc, locker, enabled](int exitCode, QProcess::ExitStatus status) {
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        if (status == QProcess::NormalExit && exitCode == 0) {
+            clearError();
+            m_dragServiceRunning = enabled;
+            emit settingsChanged();
+            setStatus(enabled ? QStringLiteral("service_on") : QStringLiteral("service_off"));
+        } else {
+            setError(QStringLiteral("service_failed"), err);
+            queryDragServiceStatus();
+        }
+    });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, locker](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            proc->deleteLater();
+            setError(QStringLiteral("service_failed"), QStringLiteral("systemctl"));
+        }
+    });
+
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"), enabled ? QStringLiteral("enable") : QStringLiteral("disable"),
+                 QStringLiteral("--now"), QStringLiteral("winsnap.service")});
+}
+
+void Backend::queryDragServiceStatus() {
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus status) {
+        proc->deleteLater();
+        const bool active = status == QProcess::NormalExit && exitCode == 0;
+        if (active != m_dragServiceRunning) {
+            m_dragServiceRunning = active;
+            emit settingsChanged();
+        }
+    });
+    connect(proc, &QProcess::errorOccurred, this, [proc](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"), {QStringLiteral("--user"), QStringLiteral("is-active"),
+                                              QStringLiteral("--quiet"), QStringLiteral("winsnap.service")});
 }
 
 void Backend::toggleAllWorkspaces() {

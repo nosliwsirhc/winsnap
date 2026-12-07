@@ -8,15 +8,48 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSocketNotifier>
 #include <QTextStream>
 #include <QTimer>
 #include <QUrl>
 
+#include <csignal>
+#include <unistd.h>
+
 #include "backend.h"
 #include "cli.h"
+#include "daemon.h"
 #include "hyprclient.h"
 #include "theme.h"
 #include "translator.h"
+
+namespace {
+
+int g_signalPipe[2] = {-1, -1};
+
+void handleUnixSignal(int) {
+    if (g_signalPipe[1] >= 0) {
+        const char byte = 1;
+        const ssize_t ignored = ::write(g_signalPipe[1], &byte, 1);
+        Q_UNUSED(ignored);
+    }
+}
+
+void installSignalShutdown(QCoreApplication &app) {
+    if (::pipe(g_signalPipe) != 0)
+        return;
+    std::signal(SIGINT, handleUnixSignal);
+    std::signal(SIGTERM, handleUnixSignal);
+    auto *notifier = new QSocketNotifier(g_signalPipe[0], QSocketNotifier::Read, &app);
+    QObject::connect(notifier, &QSocketNotifier::activated, &app, [&app] {
+        char buf[16];
+        const ssize_t ignored = ::read(g_signalPipe[0], buf, sizeof(buf));
+        Q_UNUSED(ignored);
+        app.quit();
+    });
+}
+
+} // namespace
 
 int main(int argc, char *argv[]) {
     // Decide before constructing QGuiApplication so CLI commands, --help, and
@@ -35,6 +68,35 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("winsnap");
     app.setApplicationVersion("0.1.0");
+
+    // Background drag-to-edge Aero Snap service with Wayland layer-shell preview.
+    if (argc > 1 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("daemon")) {
+        app.setQuitOnLastWindowClosed(false);
+        QQuickStyle::setStyle("Material");
+        installSignalShutdown(app);
+
+        Translator translator;
+        app.installTranslator(&translator);
+        Theme theme;
+        DragSnapDaemon daemon;
+
+        QQmlApplicationEngine engine;
+        QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("daemon", &daemon);
+        engine.load(QUrl("qrc:/Overlay.qml"));
+        if (engine.rootObjects().isEmpty())
+            return 1;
+
+        if (auto *overlay = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
+            daemon.attachOverlayWindow(overlay);
+        daemon.start();
+
+        const int rc = app.exec();
+        daemon.stop();
+        return rc;
+    }
 
     // Matches the window to winsnap.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers

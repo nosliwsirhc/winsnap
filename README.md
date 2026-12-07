@@ -2,15 +2,16 @@
 
 ![Winsnap](docs/screenshot.png)
 
-Snap floating windows into screen zones on Omarchy / Hyprland, and control Hyprland's built-in magnetic edge snapping when dragging windows.
+Snap floating windows into screen zones on Omarchy / Hyprland — both by dragging any floating window to a screen edge or corner (via a background user service with a translucent Wayland layer-shell preview overlay) and from the Winsnap window or CLI.
 
 ## Features
 
+- **Drag-to-edge Aero Snap background service (`winsnap daemon` / `winsnap.service`)**: runs in the background even when the Winsnap window is closed. Drag any floating window to the left or right edge (halves), top edge (maximize), bottom edge (bottom half), or any corner (quarters). A translucent click-through preview overlay shows the target zone and snaps the window the moment you release the mouse button.
 - **15 screen snap zones**: halves, quarters, thirds, two-thirds, center, and maximize — respecting monitor scaling, rotation, reserved bar space, gaps, borders, and Omarchy floating titlebars (`hyprbars`).
-- **Interactive monitor preview**: see open windows on the workspace, hover to preview target dimensions, and click to snap.
-- **Undo & redo**: remembers each window's pre-snap geometry across both GUI and CLI runs.
-- **Magnetic drag snap**: toggle Hyprland's live magnetic window/edge snapping (`general:snap`) and adjust snap distance right from the window or CLI.
-- **Live Omarchy integration**: follows the Omarchy theme (light and dark), Hyprland corner rounding, language (including RTL), and Hyprland window events without polling.
+- **Interactive monitor preview & live window list**: see open windows on the workspace, hover to preview target dimensions, and click or press a key to snap.
+- **Undo & redo**: remembers each window's pre-snap geometry across drag-snaps, GUI snaps, and CLI runs.
+- **Magnetic drag snap**: toggle Hyprland's live magnetic window/edge snapping (`general.snap`) and adjust snap distance right from the window or CLI.
+- **Live Omarchy integration**: follows the Omarchy theme (light and dark), Hyprland corner rounding, language (including RTL), and Hyprland events.
 - **Headless CLI**: drive snapping from Hyprland keybindings or scripts with `--json` output and no display required.
 
 ## Keyboard Shortcuts
@@ -25,34 +26,26 @@ Snap floating windows into screen zones on Omarchy / Hyprland, and control Hyprl
 | `C` / `M` | Center or maximize |
 | `Up` / `Down` | Select previous or next window |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo or redo last snap |
+| `D` | Toggle drag-to-edge background service |
 | `G` | Toggle Hyprland magnetic drag snap |
 | `W` | Switch between current workspace and all workspaces |
 | `R` | Refresh windows |
 | `?` | Show or hide keyboard shortcuts |
 | `Q` | Quit |
 
-## CLI
+## Background Service & CLI
 
 ```bash
-winsnap snap left                     # Snap the active window to the left half
-winsnap snap top-right --gap 12       # Snap to top-right quarter with a 12 px gap
-winsnap snap restore                  # Restore the window's pre-snap geometry
-winsnap windows --json                # List open windows as JSON
-winsnap zones --json                  # List snap zones and computed coordinates
-winsnap magnetic on --gap 10          # Enable Hyprland magnetic drag snapping
-winsnap magnetic toggle --json        # Toggle magnetic drag snapping
-```
+systemctl --user enable --now winsnap.service  # Run drag-to-edge snapping automatically at login
+winsnap service status                         # Check background service state
+winsnap service start|stop|restart             # Manage background service
 
-Optional global keybindings in `~/.config/hypr/bindings.lua`:
-
-```lua
-o.bind("SUPER + CTRL + H", "Snap window left", "winsnap snap left")
-o.bind("SUPER + CTRL + L", "Snap window right", "winsnap snap right")
-o.bind("SUPER + CTRL + K", "Snap window top", "winsnap snap top")
-o.bind("SUPER + CTRL + J", "Snap window bottom", "winsnap snap bottom")
-o.bind("SUPER + CTRL + M", "Snap window maximize", "winsnap snap maximize")
-o.bind("SUPER + CTRL + C", "Snap window center", "winsnap snap center")
-o.bind("SUPER + CTRL + Z", "Restore snapped window", "winsnap snap restore")
+winsnap snap left                              # Snap the active window to the left half
+winsnap snap top-right --gap 12                # Snap to top-right quarter with a 12 px gap
+winsnap snap restore                           # Restore the window's pre-snap geometry
+winsnap windows --json                         # List open windows as JSON
+winsnap zones --json                           # List snap zones and computed coordinates
+winsnap magnetic on --gap 10                   # Enable Hyprland magnetic drag snapping
 ```
 
 ## Build & Test
@@ -61,4 +54,5 @@ o.bind("SUPER + CTRL + Z", "Restore snapped window", "winsnap snap restore")
 bin/build
 bin/test
 cmake --install build --prefix ~/.local
+systemctl --user daemon-reload && systemctl --user enable --now winsnap.service
 ```

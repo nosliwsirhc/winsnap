@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 
 #include "hyprclient.h"
 #include "snaplayout.h"
@@ -16,6 +17,8 @@ void printUsage(QTextStream &out) {
     out << "Winsnap " << kVersion << " — snap floating windows into screen zones on Hyprland\n\n"
         << "Usage:\n"
         << "  winsnap [open] [--demo]\n"
+        << "  winsnap daemon\n"
+        << "  winsnap service [status|start|stop|restart] [--json]\n"
         << "  winsnap snap <zone|restore> [--window <addr>] [--gap <px>] [--json]\n"
         << "  winsnap windows [--all] [--json]\n"
         << "  winsnap zones [--gap <px>] [--json]\n"
@@ -123,7 +126,7 @@ bool isCliInvocation(int argc, char *argv[]) {
     if (argc <= 1)
         return false;
     const QString first = QString::fromLocal8Bit(argv[1]);
-    if (first == "open" || first == "--demo")
+    if (first == "open" || first == "daemon" || first == "--demo")
         return false;
     return true;
 }
@@ -142,6 +145,57 @@ int run(const QStringList &arguments, HyprClient &client, const QString &undoFil
     const bool json = arguments.contains("--json");
     const QString cmd = arguments.first();
     const QStringList rest = arguments.mid(1);
+
+    if (cmd == "service") {
+        const QStringList pos = positionalArgs(rest);
+        const QString action = pos.isEmpty() ? QStringLiteral("status") : pos.first().toLower();
+        QStringList sysArgs = {QStringLiteral("--user")};
+        if (action == "status") {
+            sysArgs << QStringLiteral("is-active") << QStringLiteral("winsnap.service");
+        } else if (action == "start") {
+            sysArgs << QStringLiteral("enable") << QStringLiteral("--now") << QStringLiteral("winsnap.service");
+        } else if (action == "stop") {
+            sysArgs << QStringLiteral("disable") << QStringLiteral("--now") << QStringLiteral("winsnap.service");
+        } else if (action == "restart") {
+            sysArgs << QStringLiteral("restart") << QStringLiteral("winsnap.service");
+        } else {
+            err << "winsnap: unknown service action '" << action << "' (use status, start, stop, or restart)\n";
+            return 1;
+        }
+
+        QProcess proc;
+        proc.start(QStringLiteral("systemctl"), sysArgs);
+        if (!proc.waitForStarted(2000) || !proc.waitForFinished(5000)) {
+            err << "winsnap: systemctl failed to run\n";
+            return 1;
+        }
+        const QString stdoutText = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+        const QString stderrText = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+
+        if (action == "status") {
+            const bool active = proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+            if (json) {
+                out << QJsonDocument(QJsonObject{{"service", "winsnap.service"}, {"active", active},
+                                                 {"state", stdoutText.isEmpty() ? QStringLiteral("inactive") : stdoutText}})
+                           .toJson(QJsonDocument::Indented);
+            } else {
+                out << "winsnap.service: " << (stdoutText.isEmpty() ? QStringLiteral("inactive") : stdoutText) << "\n";
+            }
+            return 0;
+        }
+
+        if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+            err << "winsnap: " << (stderrText.isEmpty() ? QStringLiteral("systemctl failed") : stderrText) << "\n";
+            return 1;
+        }
+        if (json) {
+            out << QJsonDocument(QJsonObject{{"service", "winsnap.service"}, {"action", action}, {"ok", true}})
+                       .toJson(QJsonDocument::Indented);
+        } else {
+            out << "winsnap.service: " << action << " ok\n";
+        }
+        return 0;
+    }
 
     const HyprSnapshot snap = client.fetchSnapshotSync();
     if (!snap.available) {

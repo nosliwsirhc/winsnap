@@ -78,5 +78,8 @@ std::optional<SnapZone> findZone(const QString &id);
 std::optional<SnapRect> compute(const QString &zoneId, const QRect &usableArea, const FrameMetrics &metrics,
                                 bool hasTitlebar);
 QString zoneAtPoint(double nx, double ny);
+// Returns the snap zone triggered when dragging a floating window to the
+// monitor's edges or corners, or an empty string when inside the safe center.
+QString dragEdgeZone(const QPoint &cursor, const QRect &usableArea, int edgeMargin = 24, int cornerSize = 110);
 
 } // namespace SnapLayout

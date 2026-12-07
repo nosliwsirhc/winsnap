@@ -1,0 +1,13 @@
+[Unit]
+Description=Winsnap floating window drag-to-edge snapper
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env winsnap daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

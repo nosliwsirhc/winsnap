@@ -17,7 +17,11 @@
 
 #include "backend.h"
 #include "cli.h"
+#include "daemon.h"
+#include "dragsnap.h"
 #include "hyprclient.h"
+#include "hyprsocket.h"
+#include "settingsstore.h"
 #include "snaplayout.h"
 #include "theme.h"
 #include "translator.h"
@@ -376,6 +380,137 @@ private slots:
         QCOMPARE(SnapLayout::zoneAtPoint(0.5, 0.5), QString("center"));
     }
 
+    void dragEdgeHotzonesDetectEdgesAndCorners() {
+        const QRect usable(0, 32, 1728, 1085);
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(860, 540), usable), QString());
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(10, 540), usable), QString("left"));
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(1720, 540), usable), QString("right"));
+        // Pushing the pointer into the top bar maximizes, matching Windows Aero Snap.
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(860, 0), usable), QString("maximize"));
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(860, 40), usable), QString("maximize"));
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(860, 1110), usable), QString("bottom"));
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(10, 50), usable), QString("top-left"));
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(1720, 50), usable), QString("top-right"));
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(10, 1090), usable), QString("bottom-left"));
+        QCOMPARE(SnapLayout::dragEdgeZone(QPoint(1720, 1090), usable), QString("bottom-right"));
+    }
+
+    void dragSnapControllerSnapsOnDropAndIgnoresResize() {
+        MonitorInfo mon;
+        mon.id = 0;
+        mon.name = "eDP-1";
+        mon.pixelWidth = 3456;
+        mon.pixelHeight = 2234;
+        mon.scale = 2.0;
+        mon.reservedTop = 32;
+        mon.focused = true;
+
+        DragSnapController ctrl;
+        ctrl.setLayoutContext({mon}, FrameMetrics{10, 2, 30});
+        ctrl.setHasMouseReleaseHook(true);
+
+        bool lastVisible = false;
+        QString lastPreviewZone;
+        QString snappedAddr, snappedZone;
+        SnapRect snappedRect;
+        WindowGeometry snappedBefore;
+        int snapCount = 0;
+
+        connect(&ctrl, &DragSnapController::previewUpdated, this,
+                [&](bool vis, const QString &, const QRect &, const QString &zone, const SnapRect &) {
+                    lastVisible = vis;
+                    lastPreviewZone = zone;
+                });
+        connect(&ctrl, &DragSnapController::snapRequested, this,
+                [&](const QString &addr, const QString &zone, const SnapRect &rect, const WindowGeometry &before, bool,
+                    int) {
+                    ++snapCount;
+                    snappedAddr = addr;
+                    snappedZone = zone;
+                    snappedRect = rect;
+                    snappedBefore = before;
+                });
+
+        auto makeSample = [](int wx, int wy, int ww, int wh, int cx, int cy, bool floating = true) {
+            DragSample s;
+            s.ok = true;
+            s.hasWindow = true;
+            s.window.address = "0x999";
+            s.window.x = wx;
+            s.window.y = wy;
+            s.window.width = ww;
+            s.window.height = wh;
+            s.window.floating = floating;
+            s.window.hasTitlebar = true;
+            s.cursorPos = QPoint(cx, cy);
+            return s;
+        };
+
+        // Resizing near an edge must never start a drag.
+        ctrl.onMouseDown(makeSample(400, 300, 800, 600, 400, 300));
+        ctrl.onSample(makeSample(300, 300, 900, 600, 10, 540));
+        QVERIFY(!ctrl.isDragging());
+        QVERIFY(!lastVisible);
+
+        // Real drag to left edge -> preview Left Half -> drag up to corner -> Top Left -> release snaps!
+        ctrl.onMouseDown(makeSample(400, 300, 800, 600, 500, 310));
+        ctrl.onSample(makeSample(10, 520, 800, 600, 10, 530));
+        QVERIFY(ctrl.isDragging());
+        QVERIFY(lastVisible);
+        QCOMPARE(lastPreviewZone, QString("left"));
+
+        ctrl.onSample(makeSample(10, 60, 800, 600, 10, 70));
+        QCOMPARE(lastPreviewZone, QString("top-left"));
+
+        ctrl.onMouseUp(makeSample(10, 60, 800, 600, 10, 70));
+        QVERIFY(!ctrl.isDragging());
+        QVERIFY(!lastVisible);
+        QCOMPARE(snapCount, 1);
+        QCOMPARE(snappedAddr, QString("0x999"));
+        QCOMPARE(snappedZone, QString("top-left"));
+        QCOMPARE(snappedBefore.x, 400);
+        QCOMPARE(snappedBefore.width, 800);
+        QCOMPARE(snappedRect.x, 12);
+
+        // Dragging to edge then back to center before releasing cancels the snap.
+        ctrl.onMouseDown(makeSample(400, 300, 800, 600, 500, 310));
+        ctrl.onSample(makeSample(1700, 520, 800, 600, 1720, 530));
+        QCOMPARE(lastPreviewZone, QString("right"));
+        ctrl.onSample(makeSample(600, 400, 800, 600, 700, 410));
+        QVERIFY(!lastVisible);
+        ctrl.onMouseUp(makeSample(600, 400, 800, 600, 700, 410));
+        QCOMPARE(snapCount, 1);
+    }
+
+    void hyprSocketParsesBatchSample() {
+        const QByteArray sample = R"(
+        {"address":"0xabc","title":"Terminal","class":"foot","at":[120,200],"size":[900,600],
+         "monitor":0,"workspace":{"id":1,"name":"1"},"floating":true,"fullscreen":0,
+         "mapped":true,"hidden":false,"tags":["omarchy-titlebar*"]}
+
+
+        {"x":420,"y":215}
+        )";
+        const DragSample parsed = HyprSocket::parseDragSample(sample, true);
+        QVERIFY(parsed.ok);
+        QVERIFY(parsed.hasWindow);
+        QCOMPARE(parsed.window.address, QString("0xabc"));
+        QVERIFY(parsed.window.hasTitlebar);
+        QCOMPARE(parsed.cursorPos, QPoint(420, 215));
+    }
+
+    void settingsStorePersistsAtomically() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("settings.json");
+        SettingsStore writer(path);
+        writer.setGap(16);
+        QCOMPARE(writer.gap(), 16);
+
+        SettingsStore reader(path);
+        QVERIFY(reader.hasCustomGap());
+        QCOMPARE(reader.gap(), 16);
+    }
+
     void hyprctlBatchParserHandlesMissingOptions() {
         const QByteArray sample = R"([
             {"id":0,"name":"eDP-1","width":3456,"height":2234,"x":0,"y":0,"scale":2.0,"transform":0,
@@ -469,7 +604,7 @@ private slots:
     void backendSnapsUndoesAndTogglesMagneticSnap() {
         QTemporaryDir dir;
         FakeHyprClient fake;
-        Backend backend(&fake, dir.filePath("undo.json"));
+        Backend backend(&fake, dir.filePath("undo.json"), nullptr, dir.filePath("settings.json"));
         backend.refresh();
 
         // Winsnap's own window and workspace 2 are excluded by default.
@@ -742,7 +877,7 @@ private slots:
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
         FakeHyprClient fake;
-        Backend backend(&fake, dir.filePath("undo.json"));
+        Backend backend(&fake, dir.filePath("undo.json"), nullptr, dir.filePath("settings.json"));
         backend.refresh();
 
         QQmlApplicationEngine engine;
@@ -788,12 +923,18 @@ private slots:
         QCOMPARE(fake.snapCalls.size(), 3);
         QCOMPARE(fake.snapCalls.last().rect.x, 300);
 
-        // Toggle magnetic drag snap with G.
+        // Toggle magnetic drag snap with G and background drag service with D.
         QTest::keyClick(window, Qt::Key_G);
         QVERIFY(backend.magneticSnap());
         auto *magneticSwitch = item(window->contentItem(), "magneticSwitch");
         QVERIFY(magneticSwitch);
         QVERIFY(magneticSwitch->property("checked").toBool());
+
+        QTest::keyClick(window, Qt::Key_D);
+        QVERIFY(backend.dragServiceRunning());
+        auto *dragSwitch = item(window->contentItem(), "dragServiceSwitch");
+        QVERIFY(dragSwitch);
+        QVERIFY(dragSwitch->property("checked").toBool());
 
         // Open and close the keyboard shortcuts overlay.
         auto *help = window->findChild<QObject *>("help");

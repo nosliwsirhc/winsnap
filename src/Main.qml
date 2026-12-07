@@ -62,6 +62,10 @@ ApplicationWindow {
             return backend.errorDetail.length > 0
                 ? qsTr("Snap failed: %1").arg(backend.errorDetail)
                 : qsTr("Snap failed")
+        if (backend.errorKey === "service_failed")
+            return backend.errorDetail.length > 0
+                ? qsTr("Background service error: %1").arg(backend.errorDetail)
+                : qsTr("Background service error")
 
         switch (backend.statusKey) {
         case "snapped": return qsTr("Snapped to %1").arg(win.zoneLabel(backend.statusZone))
@@ -69,8 +73,10 @@ ApplicationWindow {
         case "redone": return qsTr("Reapplied snap")
         case "magnetic_on": return qsTr("Magnetic drag snap enabled")
         case "magnetic_off": return qsTr("Magnetic drag snap disabled")
+        case "service_on": return qsTr("Drag-to-edge background service started")
+        case "service_off": return qsTr("Drag-to-edge background service stopped")
         case "no_window": return qsTr("Select a window to snap")
-        default: return qsTr("Click a zone or press its key to snap")
+        default: return qsTr("Drag any floating window to a screen edge, or pick a zone")
         }
     }
 
@@ -96,6 +102,7 @@ ApplicationWindow {
     Shortcut { sequence: "C"; enabled: !help.opened; onActivated: backend.snap("center") }
     Shortcut { sequence: "M"; enabled: !help.opened; onActivated: backend.snap("maximize") }
     Shortcut { sequence: "G"; enabled: !help.opened; onActivated: backend.toggleMagneticSnap() }
+    Shortcut { sequence: "D"; enabled: !help.opened; onActivated: backend.toggleDragService() }
     Shortcut { sequence: "W"; enabled: !help.opened; onActivated: backend.toggleAllWorkspaces() }
     Shortcut { sequence: "R"; enabled: !help.opened; onActivated: backend.refresh() }
     Shortcut { sequences: [StandardKey.Undo]; enabled: !help.opened; onActivated: backend.undo() }
@@ -521,87 +528,42 @@ ApplicationWindow {
                         }
                     }
 
-                    // Bottom bar: zone gap and Hyprland magnetic drag snap.
+                    // Bottom card: background drag-to-edge service, zone gap, and magnetic snap.
                     Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: controlsRow.implicitHeight + 16
+                        implicitHeight: controlsCol.implicitHeight + 16
                         radius: theme.radius
                         color: win.surfaceColor
                         border.color: win.borderColor
 
-                        RowLayout {
-                            id: controlsRow
+                        ColumnLayout {
+                            id: controlsCol
                             anchors.fill: parent
                             anchors.leftMargin: 14
                             anchors.rightMargin: 14
                             anchors.topMargin: 8
                             anchors.bottomMargin: 8
-                            spacing: 12
-
-                            Label {
-                                text: qsTr("Zone gap")
-                                font.pixelSize: 13
-                            }
-
-                            Button {
-                                flat: true
-                                focusPolicy: Qt.NoFocus
-                                Material.roundedScale: theme.radius
-                                Layout.preferredWidth: 30
-                                Layout.preferredHeight: 30
-                                topInset: 0
-                                bottomInset: 0
-                                leftInset: 0
-                                rightInset: 0
-                                padding: 0
-                                text: "−"
-                                onClicked: backend.adjustGap(-2)
-                            }
-
-                            Label {
-                                objectName: "gapLabel"
-                                Layout.minimumWidth: 44
-                                horizontalAlignment: Text.AlignHCenter
-                                text: qsTr("%1 px").arg(win.formatNumber(backend.gap))
-                                font.pixelSize: 13
-                                font.bold: true
-                            }
-
-                            Button {
-                                flat: true
-                                focusPolicy: Qt.NoFocus
-                                Material.roundedScale: theme.radius
-                                Layout.preferredWidth: 30
-                                Layout.preferredHeight: 30
-                                topInset: 0
-                                bottomInset: 0
-                                leftInset: 0
-                                rightInset: 0
-                                padding: 0
-                                text: "+"
-                                onClicked: backend.adjustGap(2)
-                            }
-
-                            Rectangle {
-                                Layout.preferredWidth: 1
-                                Layout.preferredHeight: 22
-                                color: win.borderColor
-                            }
-
-                            Switch {
-                                id: magneticSwitch
-                                objectName: "magneticSwitch"
-                                focusPolicy: Qt.NoFocus
-                                checked: backend.magneticSnap
-                                text: qsTr("Magnetic drag snap")
-                                onToggled: backend.setMagneticSnapEnabled(checked)
-                            }
-
-                            Item { Layout.fillWidth: true }
+                            spacing: 6
 
                             RowLayout {
-                                visible: backend.magneticSnap
-                                spacing: 4
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                Switch {
+                                    id: dragServiceSwitch
+                                    objectName: "dragServiceSwitch"
+                                    focusPolicy: Qt.NoFocus
+                                    checked: backend.dragServiceRunning
+                                    text: qsTr("Drag-to-edge snap service")
+                                    onToggled: backend.setDragServiceEnabled(checked)
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Label {
+                                    text: qsTr("Zone gap")
+                                    font.pixelSize: 13
+                                }
 
                                 Button {
                                     flat: true
@@ -613,26 +575,17 @@ ApplicationWindow {
                                     bottomInset: 0
                                     leftInset: 0
                                     rightInset: 0
-                                    leftPadding: 0
-                                    rightPadding: 0
-                                    topPadding: 0
-                                    bottomPadding: 0
+                                    padding: 0
                                     text: "−"
-                                    onClicked: backend.adjustMagneticGap(-2)
-                                    contentItem: Label {
-                                        text: "−"
-                                        color: theme.foreground
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                    }
+                                    onClicked: backend.adjustGap(-2)
                                 }
 
                                 Label {
-                                    objectName: "magneticGapLabel"
-                                    Layout.minimumWidth: 42
+                                    objectName: "gapLabel"
+                                    Layout.minimumWidth: 44
                                     horizontalAlignment: Text.AlignHCenter
-                                    text: qsTr("%1 px").arg(win.formatNumber(backend.magneticGap))
-                                    font.pixelSize: 12
+                                    text: qsTr("%1 px").arg(win.formatNumber(backend.gap))
+                                    font.pixelSize: 13
                                     font.bold: true
                                 }
 
@@ -646,17 +599,93 @@ ApplicationWindow {
                                     bottomInset: 0
                                     leftInset: 0
                                     rightInset: 0
-                                    leftPadding: 0
-                                    rightPadding: 0
-                                    topPadding: 0
-                                    bottomPadding: 0
+                                    padding: 0
                                     text: "+"
-                                    onClicked: backend.adjustMagneticGap(2)
-                                    contentItem: Label {
-                                        text: "+"
-                                        color: theme.foreground
+                                    onClicked: backend.adjustGap(2)
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                color: win.borderColor
+                                opacity: 0.4
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                Switch {
+                                    id: magneticSwitch
+                                    objectName: "magneticSwitch"
+                                    focusPolicy: Qt.NoFocus
+                                    checked: backend.magneticSnap
+                                    text: qsTr("Magnetic drag snap")
+                                    onToggled: backend.setMagneticSnapEnabled(checked)
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                RowLayout {
+                                    visible: backend.magneticSnap
+                                    spacing: 4
+
+                                    Button {
+                                        flat: true
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        Layout.preferredWidth: 30
+                                        Layout.preferredHeight: 30
+                                        topInset: 0
+                                        bottomInset: 0
+                                        leftInset: 0
+                                        rightInset: 0
+                                        leftPadding: 0
+                                        rightPadding: 0
+                                        topPadding: 0
+                                        bottomPadding: 0
+                                        text: "−"
+                                        onClicked: backend.adjustMagneticGap(-2)
+                                        contentItem: Label {
+                                            text: "−"
+                                            color: theme.foreground
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                    }
+
+                                    Label {
+                                        objectName: "magneticGapLabel"
+                                        Layout.minimumWidth: 42
                                         horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
+                                        text: qsTr("%1 px").arg(win.formatNumber(backend.magneticGap))
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+
+                                    Button {
+                                        flat: true
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        Layout.preferredWidth: 30
+                                        Layout.preferredHeight: 30
+                                        topInset: 0
+                                        bottomInset: 0
+                                        leftInset: 0
+                                        rightInset: 0
+                                        leftPadding: 0
+                                        rightPadding: 0
+                                        topPadding: 0
+                                        bottomPadding: 0
+                                        text: "+"
+                                        onClicked: backend.adjustMagneticGap(2)
+                                        contentItem: Label {
+                                            text: "+"
+                                            color: theme.foreground
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
                                     }
                                 }
                             }
@@ -739,6 +768,7 @@ ApplicationWindow {
                         { keys: "Up / Down", action: qsTr("Select window") },
                         { keys: "Ctrl+Z", action: qsTr("Undo last snap") },
                         { keys: "Ctrl+Shift+Z", action: qsTr("Redo snap") },
+                        { keys: "D", action: qsTr("Toggle drag-to-edge service") },
                         { keys: "G", action: qsTr("Toggle magnetic drag snap") },
                         { keys: "W", action: qsTr("Switch workspace scope") },
                         { keys: "R", action: qsTr("Refresh windows") },

@@ -7,6 +7,7 @@
 #include <QVector>
 
 #include "hyprclient.h"
+#include "settingsstore.h"
 #include "snaplayout.h"
 #include "undostore.h"
 
@@ -21,6 +22,7 @@ class Backend : public QObject {
     Q_PROPERTY(int gap READ gap WRITE setGap NOTIFY settingsChanged)
     Q_PROPERTY(bool magneticSnap READ magneticSnap NOTIFY settingsChanged)
     Q_PROPERTY(int magneticGap READ magneticGap NOTIFY settingsChanged)
+    Q_PROPERTY(bool dragServiceRunning READ dragServiceRunning NOTIFY settingsChanged)
     Q_PROPERTY(bool allWorkspaces READ allWorkspaces WRITE setAllWorkspaces NOTIFY stateChanged)
     Q_PROPERTY(int activeWorkspaceId READ activeWorkspaceId NOTIFY stateChanged)
     Q_PROPERTY(QString monitorName READ monitorName NOTIFY selectionChanged)
@@ -35,7 +37,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString errorDetail READ errorDetail NOTIFY statusChanged)
 
 public:
-    explicit Backend(HyprClient *client = nullptr, const QString &undoFilePath = {}, QObject *parent = nullptr);
+    explicit Backend(HyprClient *client = nullptr, const QString &undoFilePath = {}, QObject *parent = nullptr,
+                     const QString &settingsFilePath = {});
 
     QVariantList windows() const { return m_visibleWindows; }
     int selectedIndex() const { return m_selectedIndex; }
@@ -52,6 +55,7 @@ public:
     void setGap(int gap);
     bool magneticSnap() const { return m_magneticSnap; }
     int magneticGap() const { return m_magneticGap; }
+    bool dragServiceRunning() const { return m_dragServiceRunning; }
 
     bool allWorkspaces() const { return m_allWorkspaces; }
     void setAllWorkspaces(bool all);
@@ -83,6 +87,8 @@ public:
     Q_INVOKABLE void toggleMagneticSnap();
     Q_INVOKABLE void setMagneticSnapEnabled(bool enabled);
     Q_INVOKABLE void adjustMagneticGap(int delta);
+    Q_INVOKABLE void toggleDragService();
+    Q_INVOKABLE void setDragServiceEnabled(bool enabled);
     Q_INVOKABLE void toggleAllWorkspaces();
     Q_INVOKABLE void focusSelectedWindow();
 
@@ -101,11 +107,14 @@ private:
     MonitorInfo monitorForWindow(const WindowInfo *win) const;
     void rebuildVisibleWindows();
     void updatePreviewRect();
+    void queryDragServiceStatus();
     void setStatus(const QString &key, const QString &zone = {});
     void setError(const QString &key, const QString &detail = {});
     void clearError();
 
     HyprClient *m_client = nullptr;
+    bool m_externalClient = false;
+    SettingsStore m_settings;
     UndoStore m_undo;
     HyprSnapshot m_snapshot;
     QVector<WindowInfo> m_filteredWindows;
@@ -119,6 +128,7 @@ private:
     bool m_gapInitialized = false;
     bool m_magneticSnap = false;
     int m_magneticGap = 10;
+    bool m_dragServiceRunning = false;
     bool m_allWorkspaces = false;
     bool m_demoMode = false;
     QString m_statusKey;
