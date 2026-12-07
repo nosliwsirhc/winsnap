@@ -1,8 +1,10 @@
 #include "daemon.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QScreen>
@@ -184,13 +186,34 @@ void DragSnapDaemon::stop() {
 }
 
 void DragSnapDaemon::loadHelperPlugin() {
-    m_pluginPath = findHelperPlugin();
-    if (m_pluginPath.isEmpty() || m_cmdSocket.isEmpty()) {
+    const QString sourcePath = findHelperPlugin();
+    if (sourcePath.isEmpty() || m_cmdSocket.isEmpty()) {
         m_pluginLoaded = false;
         m_controller.setExactReleaseEvents(false);
         return;
     }
 
+    // Stage a content-hashed copy in XDG_RUNTIME_DIR so glibc's dlopen cache
+    // loads updated builds immediately without requiring a compositor restart.
+    QString loadPath = sourcePath;
+    QFile srcFile(sourcePath);
+    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (!runtimeDir.isEmpty() && srcFile.open(QIODevice::ReadOnly)) {
+        const QByteArray bytes = srcFile.readAll();
+        const QString hash = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().left(12));
+        const QString staged = runtimeDir + QStringLiteral("/winsnap-hypr-") + hash + QStringLiteral(".so");
+        if (!QFileInfo::exists(staged)) {
+            QFile out(staged);
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                out.write(bytes);
+                out.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            }
+        }
+        if (QFileInfo::exists(staged))
+            loadPath = staged;
+    }
+
+    m_pluginPath = loadPath;
     const QByteArray resp = HyprSocket::request(m_cmdSocket, QByteArrayLiteral("plugin load ") + m_pluginPath.toUtf8());
     const QByteArray trimmed = resp.trimmed().toLower();
     m_pluginLoaded = trimmed == "ok" || trimmed.contains("already loaded") || trimmed.contains("cannot load a plugin twice");
