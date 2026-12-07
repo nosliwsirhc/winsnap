@@ -15,8 +15,9 @@
 
 // Stateful drag-to-edge Aero Snap controller. Receives active-window/cursor
 // samples and mouse press/release events, emits live preview updates while a
-// window is dragged into an edge/corner hotzone, requests a snap on release,
-// and restores pre-snap floating size when a snapped window is dragged away.
+// window is dragged into an edge/corner hotzone, floats tiled windows and
+// restores snapped windows immediately upon tear-off (never jankily after
+// release), and requests a snap on drop.
 class DragSnapController : public QObject {
     Q_OBJECT
 
@@ -40,7 +41,9 @@ signals:
                         const SnapRect &rect);
     void snapRequested(const QString &address, const QString &zoneId, const SnapRect &rect,
                        const WindowGeometry &beforeDrag, bool wasFloating, int fullscreenMode);
-    void unsnapRequested(const QString &address, const SnapRect &restoredRect, bool wasFloating, int fullscreenMode);
+    // Emitted mid-drag the instant a tiled window begins moving or a snapped
+    // window is torn away from its edge, so it transitions smoothly in-hand.
+    void tearOffRequested(const QString &address, const SnapRect &floatingRect, bool wasFloating, int fullscreenMode);
 
 private:
     struct SnappedMemory {
@@ -51,9 +54,9 @@ private:
 
     MonitorInfo monitorForCursor(const QPoint &cursor, int fallbackMonitorId) const;
     void updatePreviewForSample(const DragSample &sample);
+    void maybeTearOffMidDrag(const DragSample &sample);
     void clearPreview();
     void commitDrop();
-    void maybeUnsnapOnDrop(const WindowInfo &win, const QPoint &cursor);
     void resetDrag();
 
     QVector<MonitorInfo> m_monitors;
@@ -70,6 +73,8 @@ private:
 
     bool m_dragging = false;
     bool m_dragMovedFar = false;
+    bool m_tornOffThisDrag = false;
+    int m_sizeGraceMs = 0;
     WindowInfo m_dragOriginWindow;
     WindowInfo m_lastWindow;
     QPoint m_lastWindowPos;

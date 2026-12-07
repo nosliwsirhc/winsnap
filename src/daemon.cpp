@@ -64,16 +64,15 @@ DragSnapDaemon::DragSnapDaemon(QObject *parent)
                 m_contextDebounce.start();
             });
 
-    connect(&m_controller, &DragSnapController::unsnapRequested, this,
+    connect(&m_controller, &DragSnapController::tearOffRequested, this,
             [this](const QString &address, const SnapRect &rect, bool wasFloating, int fullscreenMode) {
-                qInfo().noquote() << QStringLiteral("Winsnap: unsnapping %1 to floating (%2x%3+%4+%5)")
+                qInfo().noquote() << QStringLiteral("Winsnap: tearing off %1 to floating (%2x%3+%4+%5)")
                                          .arg(address)
                                          .arg(rect.width)
                                          .arg(rect.height)
                                          .arg(rect.x)
                                          .arg(rect.y);
                 m_hypr.snapWindow(address, rect, wasFloating, fullscreenMode);
-                m_contextDebounce.start();
             });
 
     connect(&m_hypr, &HyprClient::commandFinished, this, [](bool ok, const QString &error) {

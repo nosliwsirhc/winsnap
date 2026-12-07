@@ -5,7 +5,8 @@
 namespace {
 constexpr int kIdleStillResetMs = 450;
 constexpr int kPostSnapCooldownMs = 550;
-constexpr int kUnsnapDragThresholdPx = 40;
+constexpr int kTearOffDragThresholdPx = 36;
+constexpr int kSizeGraceAfterTearOffMs = 300;
 
 bool nearRect(const WindowInfo &w, const QRect &r, int tolerance) {
     return qAbs(w.x - r.x()) <= tolerance && qAbs(w.y - r.y()) <= tolerance && qAbs(w.width - r.width()) <= tolerance
@@ -100,13 +101,16 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
         const int cursorDy = qAbs(sample.cursorPos.y() - m_baselineCursor.y());
         if ((movedX >= 4 || movedY >= 4) && (cursorDx >= 2 || cursorDy >= 2)) {
             m_dragging = true;
-            m_dragMovedFar = (movedX + movedY) >= kUnsnapDragThresholdPx;
+            m_dragMovedFar = (movedX + movedY) >= kTearOffDragThresholdPx;
+            m_tornOffThisDrag = false;
+            m_sizeGraceMs = 0;
             m_dragOriginWindow = m_baselineWindow;
             m_lastWindow = win;
             m_decoupledTicks = 0;
             m_stillMs = 0;
             m_lastWindowPos = winPos;
             m_lastCursorPos = sample.cursorPos;
+            maybeTearOffMidDrag(sample);
             updatePreviewForSample(sample);
         } else {
             m_lastWindow = win;
@@ -116,15 +120,24 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
         return;
     }
 
-    // Active drag: cancel if focus switched or the window was resized.
-    if (win.address != m_dragOriginWindow.address || win.width != m_dragOriginWindow.width
-        || win.height != m_dragOriginWindow.height) {
+    if (m_sizeGraceMs > 0) {
+        m_sizeGraceMs = qMax(0, m_sizeGraceMs - dt);
+        if (win.address == m_dragOriginWindow.address) {
+            m_dragOriginWindow.width = win.width;
+            m_dragOriginWindow.height = win.height;
+            m_dragOriginWindow.floating = win.floating;
+        }
+    }
+
+    // Active drag: cancel if focus switched or the user manually resized the window.
+    if (win.address != m_dragOriginWindow.address
+        || (m_sizeGraceMs == 0 && (win.width != m_dragOriginWindow.width || win.height != m_dragOriginWindow.height))) {
         cancel();
         return;
     }
 
     const int distFromOrigin = qAbs(win.x - m_dragOriginWindow.x) + qAbs(win.y - m_dragOriginWindow.y);
-    if (distFromOrigin >= kUnsnapDragThresholdPx)
+    if (distFromOrigin >= kTearOffDragThresholdPx)
         m_dragMovedFar = true;
 
     const int winDelta = qAbs(winPos.x() - m_lastWindowPos.x()) + qAbs(winPos.y() - m_lastWindowPos.y());
@@ -141,7 +154,7 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
     // Hyprland's internal drag consumes mouse-up before user keybinds fire, so
     // detect release via cursor-window decoupling (instant when moving cursor
     // after letting go) and stillness dwell (when letting go without wiggling).
-    if (winDelta == 0 && curDelta >= 3 && !pushingIntoTopBar) {
+    if (m_sizeGraceMs == 0 && winDelta == 0 && curDelta >= 3 && !pushingIntoTopBar) {
         if (++m_decoupledTicks >= 2) {
             commitDrop();
             return;
@@ -150,14 +163,21 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
         m_decoupledTicks = 0;
     }
 
-    if (winDelta == 0 && curDelta <= 1) {
+    if (m_sizeGraceMs == 0 && winDelta == 0 && curDelta <= 1) {
         m_stillMs += dt;
         if (!m_activeZone.isEmpty() && m_stillMs >= m_dwellCommitMs) {
             commitDrop();
             return;
         }
         if (m_activeZone.isEmpty() && m_stillMs >= kIdleStillResetMs) {
-            commitDrop();
+            // Drag ended in open space; simply return to idle with no jump.
+            resetDrag();
+            m_hasBaseline = true;
+            m_baselineWindow = win;
+            m_baselineCursor = sample.cursorPos;
+            m_lastWindow = win;
+            m_lastWindowPos = winPos;
+            m_lastCursorPos = sample.cursorPos;
             return;
         }
     } else {
@@ -166,6 +186,7 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
 
     m_lastWindowPos = winPos;
     m_lastCursorPos = sample.cursorPos;
+    maybeTearOffMidDrag(sample);
     updatePreviewForSample(sample);
 }
 
@@ -202,6 +223,57 @@ MonitorInfo DragSnapController::monitorForCursor(const QPoint &cursor, int fallb
     if (!m_monitors.isEmpty())
         return m_monitors.first();
     return MonitorInfo{};
+}
+
+void DragSnapController::maybeTearOffMidDrag(const DragSample &sample) {
+    if (m_tornOffThisDrag)
+        return;
+
+    const WindowInfo &win = sample.window;
+    const MonitorInfo mon = monitorForCursor(sample.cursorPos, win.monitorId);
+    const QRect usable = mon.usableArea();
+
+    // Case 1: a tiled window started being dragged — float it immediately
+    // right in-hand instead of waiting until after release.
+    if (!win.floating) {
+        m_tornOffThisDrag = true;
+        m_sizeGraceMs = kSizeGraceAfterTearOffMs;
+        const int fw = qMin(1100, static_cast<int>(usable.width() * 0.64));
+        const int fh = qMin(760, static_cast<int>(usable.height() * 0.68));
+        const int fx = qBound(usable.left() + 10, sample.cursorPos.x() - fw / 2,
+                              qMax(usable.left() + 10, usable.right() - fw - 10));
+        const int fy = qBound(usable.top() + 36, sample.cursorPos.y() - 24,
+                              qMax(usable.top() + 36, usable.bottom() - fh - 10));
+        SnapRect rect{fx, fy, fw, fh, QRect(fx, fy, fw, fh)};
+        emit tearOffRequested(win.address, rect, false, win.fullscreen);
+        return;
+    }
+
+    // Case 2: a previously snapped floating window pulled away from its zone
+    // restores its pre-snap floating size immediately while still in-hand.
+    if (!m_dragMovedFar)
+        return;
+    if (!SnapLayout::dragEdgeZone(sample.cursorPos, usable, m_edgeMargin, m_cornerSize).isEmpty())
+        return;
+
+    const auto it = m_snapped.constFind(win.address);
+    if (it == m_snapped.constEnd())
+        return;
+
+    const QSize orig = it->originalFloatingSize;
+    m_snapped.remove(win.address);
+    m_tornOffThisDrag = true;
+    if (!orig.isValid() || (qAbs(win.width - orig.width()) <= 16 && qAbs(win.height - orig.height()) <= 16))
+        return;
+
+    m_sizeGraceMs = kSizeGraceAfterTearOffMs;
+    // Keep the pointer at the same relative horizontal fraction of the titlebar.
+    const double relX = win.width > 0 ? qBound(0.15, double(sample.cursorPos.x() - win.x) / win.width, 0.85) : 0.5;
+    const int fx = qBound(usable.left() + 10, static_cast<int>(sample.cursorPos.x() - relX * orig.width()),
+                          qMax(usable.left() + 10, usable.right() - orig.width() - 10));
+    const int fy = qBound(usable.top() + 36, win.y, qMax(usable.top() + 36, usable.bottom() - orig.height() - 10));
+    SnapRect rect{fx, fy, orig.width(), orig.height(), QRect(fx, fy, orig.width(), orig.height())};
+    emit tearOffRequested(win.address, rect, true, win.fullscreen);
 }
 
 void DragSnapController::updatePreviewForSample(const DragSample &sample) {
@@ -251,58 +323,11 @@ void DragSnapController::clearPreview() {
     emit previewUpdated(false, {}, {}, {}, {});
 }
 
-void DragSnapController::maybeUnsnapOnDrop(const WindowInfo &win, const QPoint &cursor) {
-    if (!m_dragMovedFar)
-        return;
-
-    const MonitorInfo mon = monitorForCursor(cursor, win.monitorId);
-    const QRect usable = mon.usableArea();
-
-    // Case 1: a genuinely Hyprland-tiled window dragged into open space floats
-    // at a comfortable size where it was dropped.
-    if (!win.floating) {
-        const int fw = qMin(1100, static_cast<int>(usable.width() * 0.64));
-        const int fh = qMin(760, static_cast<int>(usable.height() * 0.68));
-        const int fx = qBound(usable.left() + 10, cursor.x() - fw / 2, qMax(usable.left() + 10, usable.right() - fw - 10));
-        const int fy = qBound(usable.top() + 36, cursor.y() - 24, qMax(usable.top() + 36, usable.bottom() - fh - 10));
-        SnapRect rect{fx, fy, fw, fh, QRect(fx, fy, fw, fh)};
-        m_cooldownMs = kPostSnapCooldownMs;
-        emit unsnapRequested(win.address, rect, false, win.fullscreen);
-        return;
-    }
-
-    // Case 2: a window previously snapped into a zone dragged away into open
-    // space restores its pre-snap floating size right where it was dropped.
-    const auto it = m_snapped.constFind(win.address);
-    if (it == m_snapped.constEnd())
-        return;
-
-    const SnappedMemory mem = it.value();
-    m_snapped.remove(win.address);
-    if (!mem.originalFloatingSize.isValid())
-        return;
-    if (qAbs(win.width - mem.originalFloatingSize.width()) <= 16
-        && qAbs(win.height - mem.originalFloatingSize.height()) <= 16)
-        return;
-
-    const int fw = mem.originalFloatingSize.width();
-    const int fh = mem.originalFloatingSize.height();
-    const int fx = qBound(usable.left() + 10, win.x + (win.width - fw) / 2,
-                          qMax(usable.left() + 10, usable.right() - fw - 10));
-    const int fy = qBound(usable.top() + 36, win.y, qMax(usable.top() + 36, usable.bottom() - fh - 10));
-    SnapRect rect{fx, fy, fw, fh, QRect(fx, fy, fw, fh)};
-    m_cooldownMs = kPostSnapCooldownMs;
-    emit unsnapRequested(win.address, rect, true, win.fullscreen);
-}
-
 void DragSnapController::commitDrop() {
     const bool shouldSnap = m_dragging && m_previewVisible && !m_activeZone.isEmpty() && m_activeRect.has_value();
     const WindowInfo origin = m_dragOriginWindow;
-    const WindowInfo latest = m_lastWindow;
-    const QPoint dropCursor = m_lastCursorPos;
     const QString zone = m_activeZone;
     const SnapRect rect = m_activeRect.value_or(SnapRect{});
-    const bool movedFar = m_dragMovedFar;
 
     resetDrag();
 
@@ -319,16 +344,14 @@ void DragSnapController::commitDrop() {
         m_cooldownMs = kPostSnapCooldownMs;
         const WindowGeometry before{origin.x, origin.y, origin.width, origin.height, origin.floating};
         emit snapRequested(origin.address, zone, rect, before, origin.floating, origin.fullscreen);
-    } else if (movedFar) {
-        m_dragMovedFar = true;
-        maybeUnsnapOnDrop(latest, dropCursor);
-        m_dragMovedFar = false;
     }
 }
 
 void DragSnapController::resetDrag() {
     m_dragging = false;
     m_dragMovedFar = false;
+    m_tornOffThisDrag = false;
+    m_sizeGraceMs = 0;
     m_hasBaseline = false;
     m_decoupledTicks = 0;
     m_stillMs = 0;

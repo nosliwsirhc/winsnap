@@ -155,60 +155,18 @@ DragSample queryDragSample(const QString &socketPath, bool hyprbarsEnabled) {
 }
 
 bool installMouseHooks(const QString &socketPath) {
-    // Registers in-memory, non-consuming hooks so dragging a tiled or maximized
-    // window with Super + Left Drag seamlessly switches it to floating mode
-    // right before Hyprland's native drag dispatcher begins, while plain
-    // mouse:272 hooks notify the daemon on press/release.
+    // Registers lightweight in-memory, non-consuming left-mouse press/release
+    // observers so the daemon reacts immediately to drags without modifying
+    // Hyprland's config or interfering with Super+drag.
     const QByteArray lua = QByteArrayLiteral(
         "eval "
         "if _G.__winsnap_down then _G.__winsnap_down:remove() end; "
         "if _G.__winsnap_up then _G.__winsnap_up:remove() end; "
-        "if _G.__winsnap_super_down then _G.__winsnap_super_down:remove() end; "
-        "if _G.__winsnap_super_up then _G.__winsnap_super_up:remove() end; "
+        "if _G.__winsnap_super_down then _G.__winsnap_super_down:remove(); _G.__winsnap_super_down = nil end; "
+        "if _G.__winsnap_super_up then _G.__winsnap_super_up:remove(); _G.__winsnap_super_up = nil end; "
         "_G.__winsnap_down = hl.bind(\"mouse:272\", hl.dsp.event(\"winsnap_down\"), "
         "{ non_consuming = true, transparent = true }); "
         "_G.__winsnap_up = hl.bind(\"mouse:272\", hl.dsp.event(\"winsnap_up\"), "
-        "{ release = true, non_consuming = true, transparent = true }); "
-        "hl.unbind(\"SUPER + mouse:272\"); "
-        "_G.__winsnap_super_down = hl.bind(\"SUPER + mouse:272\", function() "
-        "  local w = hl.get_active_window(); "
-        "  local cur = hl.get_cursor_pos(); "
-        "  if w and (not w.floating or (w.fullscreen or 0) == 1) then "
-        "    if (w.fullscreen or 0) == 1 then "
-        "      hl.dispatch(hl.dsp.window.fullscreen({ mode = \"maximized\", action = \"unset\", window = w })); "
-        "    end; "
-        "    if not w.floating then "
-        "      local mon = w.monitor or hl.get_monitor_at_cursor(); "
-        "      local uw, uh, ux, uy = 1600, 960, 0, 32; "
-        "      if mon and mon.width then "
-        "        local sc = (mon.scale and mon.scale > 0) and mon.scale or 1; "
-        "        local lw = math.floor(mon.width / sc); "
-        "        local lh = math.floor(mon.height / sc); "
-        "        if (mon.transform or 0) % 2 == 1 then lw, lh = lh, lw end; "
-        "        local res = mon.reserved or {}; "
-        "        ux = (mon.x or 0) + (res.left or 0); "
-        "        uy = (mon.y or 0) + (res.top or 0); "
-        "        uw = math.max(320, lw - (res.left or 0) - (res.right or 0)); "
-        "        uh = math.max(240, lh - (res.top or 0) - (res.bottom or 0)); "
-        "      end; "
-        "      local fw = math.min(1100, math.floor(uw * 0.64)); "
-        "      local fh = math.min(760, math.floor(uh * 0.68)); "
-        "      local fx = ux + math.floor((uw - fw) / 2); "
-        "      local fy = uy + math.floor((uh - fh) / 2); "
-        "      if cur then "
-        "        fx = math.max(ux + 10, math.min(ux + uw - fw - 10, math.floor(cur.x - fw / 2))); "
-        "        fy = math.max(uy + 36, math.min(uy + uh - fh - 10, math.floor(cur.y - 24))); "
-        "      end; "
-        "      hl.dispatch(hl.dsp.window.float({ action = \"on\", window = w })); "
-        "      hl.dispatch(hl.dsp.window.resize({ x = fw, y = fh, relative = false, window = w })); "
-        "      hl.dispatch(hl.dsp.window.move({ x = fx, y = fy, relative = false, window = w })); "
-        "    end; "
-        "  end; "
-        "  hl.dispatch(hl.dsp.event(\"winsnap_super_down\")); "
-        "end, { non_consuming = true, transparent = true }); "
-        "_G.__winsnap_super_drag = hl.bind(\"SUPER + mouse:272\", hl.dsp.window.drag(), "
-        "{ mouse = true, description = \"Move window\" }); "
-        "_G.__winsnap_super_up = hl.bind(\"SUPER + mouse:272\", hl.dsp.event(\"winsnap_super_up\"), "
         "{ release = true, non_consuming = true, transparent = true })");
     const QByteArray resp = request(socketPath, lua);
     return resp.trimmed() == "ok";
@@ -220,8 +178,7 @@ void removeMouseHooks(const QString &socketPath) {
         "if _G.__winsnap_down then _G.__winsnap_down:remove(); _G.__winsnap_down = nil end; "
         "if _G.__winsnap_up then _G.__winsnap_up:remove(); _G.__winsnap_up = nil end; "
         "if _G.__winsnap_super_down then _G.__winsnap_super_down:remove(); _G.__winsnap_super_down = nil end; "
-        "if _G.__winsnap_super_up then _G.__winsnap_super_up:remove(); _G.__winsnap_super_up = nil end; "
-        "_G.__winsnap_super_drag = nil");
+        "if _G.__winsnap_super_up then _G.__winsnap_super_up:remove(); _G.__winsnap_super_up = nil end");
     request(socketPath, lua);
 }
 

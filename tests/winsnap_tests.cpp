@@ -502,32 +502,32 @@ private slots:
         QCOMPARE(snapCount, 3);
         QCOMPARE(snappedZone, QString("right"));
 
-        // Dragging a snapped window away into open space restores its pre-snap floating size.
-        int unsnapCount = 0;
-        SnapRect unsnappedRect;
-        bool unsnapWasFloating = true;
-        connect(&ctrl, &DragSnapController::unsnapRequested, this,
+        // Dragging a snapped window away into open space restores its pre-snap floating size mid-drag.
+        int tearOffCount = 0;
+        SnapRect tearOffRect;
+        bool tearOffWasFloating = true;
+        connect(&ctrl, &DragSnapController::tearOffRequested, this,
                 [&](const QString &, const SnapRect &rect, bool wasFloating, int) {
-                    ++unsnapCount;
-                    unsnappedRect = rect;
-                    unsnapWasFloating = wasFloating;
+                    ++tearOffCount;
+                    tearOffRect = rect;
+                    tearOffWasFloating = wasFloating;
                 });
 
         ctrl.onMouseDown(makeSample(snappedRect.x, snappedRect.y, snappedRect.width, snappedRect.height, 1200, 100));
         ctrl.onSample(makeSample(400, 260, snappedRect.width, snappedRect.height, 700, 270), 25);
-        ctrl.onMouseUp(makeSample(400, 260, snappedRect.width, snappedRect.height, 700, 270));
-        QCOMPARE(unsnapCount, 1);
-        QCOMPARE(unsnappedRect.width, 800);
-        QCOMPARE(unsnappedRect.height, 600);
-        QVERIFY(unsnapWasFloating);
+        QCOMPARE(tearOffCount, 1);
+        QCOMPARE(tearOffRect.width, 800);
+        QCOMPARE(tearOffRect.height, 600);
+        QVERIFY(tearOffWasFloating);
+        ctrl.onMouseUp(makeSample(400, 260, 800, 600, 700, 270));
 
-        // Dragging a Hyprland-tiled window into open space switches it to floating mode.
+        // Dragging a Hyprland-tiled window switches it to floating immediately on drag start.
         ctrl.onMouseDown(makeSample(12, 44, 1704, 1061, 800, 200, false));
-        ctrl.onSample(makeSample(200, 180, 1704, 1061, 988, 336, false), 25);
-        ctrl.onMouseUp(makeSample(200, 180, 1704, 1061, 988, 336, false));
-        QCOMPARE(unsnapCount, 2);
-        QVERIFY(!unsnapWasFloating);
-        QVERIFY(unsnappedRect.width <= 1100);
+        ctrl.onSample(makeSample(40, 60, 1704, 1061, 828, 216, false), 25);
+        QCOMPARE(tearOffCount, 2);
+        QVERIFY(!tearOffWasFloating);
+        QVERIFY(tearOffRect.width <= 1100);
+        ctrl.onMouseUp(makeSample(200, 180, tearOffRect.width, tearOffRect.height, 900, 300, true));
     }
 
     void hyprSocketParsesBatchSample() {
