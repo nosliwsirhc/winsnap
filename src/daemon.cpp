@@ -64,17 +64,6 @@ DragSnapDaemon::DragSnapDaemon(QObject *parent)
                 m_contextDebounce.start();
             });
 
-    connect(&m_controller, &DragSnapController::tearOffRequested, this,
-            [this](const QString &address, const SnapRect &rect, bool wasFloating, int fullscreenMode) {
-                qInfo().noquote() << QStringLiteral("Winsnap: tearing off %1 to floating (%2x%3+%4+%5)")
-                                         .arg(address)
-                                         .arg(rect.width)
-                                         .arg(rect.height)
-                                         .arg(rect.x)
-                                         .arg(rect.y);
-                m_hypr.snapWindow(address, rect, wasFloating, fullscreenMode);
-            });
-
     connect(&m_hypr, &HyprClient::commandFinished, this, [](bool ok, const QString &error) {
         if (!ok)
             qWarning().noquote() << QStringLiteral("Winsnap: snap dispatch failed:") << error;
@@ -186,18 +175,18 @@ void DragSnapDaemon::handleEventBytes(const QByteArray &chunk) {
 }
 
 void DragSnapDaemon::handleEventLine(const QByteArray &line) {
-    if (line == "custom>>winsnap_down" || line == "custom>>winsnap_super_down") {
+    if (line == "custom>>winsnap_down") {
         m_mouseDown = true;
         const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
         m_controller.onMouseDown(sample);
-        if (sample.ok && sample.hasWindow && sample.window.fullscreen < 2) {
+        if (sample.ok && sample.hasWindow && sample.window.floating && sample.window.fullscreen == 0) {
             if (!m_dragTimer.isActive())
                 m_dragTimer.start();
         }
         return;
     }
 
-    if (line == "custom>>winsnap_up" || line == "custom>>winsnap_super_up") {
+    if (line == "custom>>winsnap_up") {
         m_mouseDown = false;
         m_dragTimer.stop();
         const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
@@ -237,7 +226,7 @@ void DragSnapDaemon::applySnapshot(const HyprSnapshot &snap) {
 
     m_hasFloatingOnWorkspace = false;
     for (const WindowInfo &w : snap.windows) {
-        if (w.mapped && !w.hidden && w.fullscreen < 2 && w.workspaceId == snap.activeWorkspaceId) {
+        if (w.mapped && !w.hidden && w.floating && w.fullscreen == 0 && w.workspaceId == snap.activeWorkspaceId) {
             m_hasFloatingOnWorkspace = true;
             break;
         }

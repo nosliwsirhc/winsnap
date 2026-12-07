@@ -480,54 +480,25 @@ private slots:
         ctrl.onMouseUp(makeSample(600, 400, 800, 600, 700, 410));
         QCOMPARE(snapCount, 1);
 
-        // Drop detected via cursor-window decoupling when Hyprland consumes mouse-up.
+        // Drop detected via cursor-window decoupling when Hyprland consumes mouse-up,
+        // preserving the edge zone even as the pointer moves back off the edge after release.
         ctrl.onMouseDown(makeSample(400, 300, 800, 600, 500, 310));
         ctrl.onSample(makeSample(10, 520, 800, 600, 10, 530), 25);
         QCOMPARE(lastPreviewZone, QString("left"));
-        ctrl.onSample(makeSample(10, 520, 800, 600, 20, 530), 25);
+        // Pausing mid-drag while still holding the button must NEVER snap early.
+        for (int i = 0; i < 20; ++i)
+            ctrl.onSample(makeSample(10, 520, 800, 600, 10, 530), 25);
+        QCOMPARE(snapCount, 1);
+        QVERIFY(ctrl.isDragging());
+        // Once released and the pointer moves off the edge while window stays still, it snaps cleanly.
         ctrl.onSample(makeSample(10, 520, 800, 600, 30, 530), 25);
+        ctrl.onSample(makeSample(10, 520, 800, 600, 60, 530), 25);
         QCOMPARE(snapCount, 2);
         QCOMPARE(snappedZone, QString("left"));
 
         // Post-snap cooldown ignores the window's snap animation.
-        ctrl.onSample(makeSample(12, 74, 800, 600, 40, 530), 50);
+        ctrl.onSample(makeSample(12, 74, 800, 600, 70, 530), 50);
         QVERIFY(!ctrl.isDragging());
-
-        // Drop detected via stillness dwell when releasing with a stationary hand.
-        ctrl.onMouseDown(makeSample(400, 300, 800, 600, 500, 310));
-        ctrl.onSample(makeSample(1700, 520, 800, 600, 1720, 530), 25);
-        QCOMPARE(lastPreviewZone, QString("right"));
-        for (int i = 0; i < 14; ++i)
-            ctrl.onSample(makeSample(1700, 520, 800, 600, 1720, 530), 25);
-        QCOMPARE(snapCount, 3);
-        QCOMPARE(snappedZone, QString("right"));
-
-        // Dragging a snapped window away into open space restores its pre-snap floating size mid-drag.
-        int tearOffCount = 0;
-        SnapRect tearOffRect;
-        bool tearOffWasFloating = true;
-        connect(&ctrl, &DragSnapController::tearOffRequested, this,
-                [&](const QString &, const SnapRect &rect, bool wasFloating, int) {
-                    ++tearOffCount;
-                    tearOffRect = rect;
-                    tearOffWasFloating = wasFloating;
-                });
-
-        ctrl.onMouseDown(makeSample(snappedRect.x, snappedRect.y, snappedRect.width, snappedRect.height, 1200, 100));
-        ctrl.onSample(makeSample(400, 260, snappedRect.width, snappedRect.height, 700, 270), 25);
-        QCOMPARE(tearOffCount, 1);
-        QCOMPARE(tearOffRect.width, 800);
-        QCOMPARE(tearOffRect.height, 600);
-        QVERIFY(tearOffWasFloating);
-        ctrl.onMouseUp(makeSample(400, 260, 800, 600, 700, 270));
-
-        // Dragging a Hyprland-tiled window switches it to floating immediately on drag start.
-        ctrl.onMouseDown(makeSample(12, 44, 1704, 1061, 800, 200, false));
-        ctrl.onSample(makeSample(40, 60, 1704, 1061, 828, 216, false), 25);
-        QCOMPARE(tearOffCount, 2);
-        QVERIFY(!tearOffWasFloating);
-        QVERIFY(tearOffRect.width <= 1100);
-        ctrl.onMouseUp(makeSample(200, 180, tearOffRect.width, tearOffRect.height, 900, 300, true));
     }
 
     void hyprSocketParsesBatchSample() {
