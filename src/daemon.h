@@ -76,7 +76,6 @@ private:
     QTimer m_contextDebounce;
     QTimer m_dragTimer;
     QTimer m_watchTimer;
-    QTimer m_hideDelay;
 
     QQuickWindow *m_overlayWindow = nullptr;
     QString m_overlayMonitor;

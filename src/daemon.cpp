@@ -2,7 +2,6 @@
 
 #include <QDebug>
 #include <QGuiApplication>
-#include <QRegion>
 #include <QScreen>
 #include <LayerShellQt/Window>
 
@@ -28,14 +27,6 @@ DragSnapDaemon::DragSnapDaemon(QObject *parent)
     // consumes the initial mouse-down event.
     m_watchTimer.setInterval(80);
     connect(&m_watchTimer, &QTimer::timeout, this, &DragSnapDaemon::pollDragSample);
-
-    // Hide the Wayland layer surface after its fade-out animation finishes.
-    m_hideDelay.setSingleShot(true);
-    m_hideDelay.setInterval(130);
-    connect(&m_hideDelay, &QTimer::timeout, this, [this] {
-        if (!m_previewVisible && m_overlayWindow)
-            m_overlayWindow->hide();
-    });
 
     connect(&m_hypr, &HyprClient::snapshotReady, this, &DragSnapDaemon::applySnapshot);
     connect(&m_settings, &SettingsStore::changed, this, &DragSnapDaemon::syncControllerSettings);
@@ -97,11 +88,13 @@ void DragSnapDaemon::attachOverlayWindow(QQuickWindow *window) {
     if (!m_overlayWindow)
         return;
 
+    // Do NOT call setMask(QRegion()): on Qt Wayland, an empty QRegion clears
+    // the mask and sets wl_surface.set_input_region(nullptr), which blocks all
+    // pointer clicks on the entire screen. WindowTransparentForInput alone sets
+    // an empty wl_region so pointer events pass straight through.
     m_overlayWindow->setFlag(Qt::FramelessWindowHint, true);
     m_overlayWindow->setFlag(Qt::WindowTransparentForInput, true);
-    // An empty mask sets an empty Wayland input region so pointer clicks and
-    // drags pass straight through the preview overlay.
-    m_overlayWindow->setMask(QRegion(0, 0, 0, 0));
+    m_overlayWindow->setFlag(Qt::WindowDoesNotAcceptFocus, true);
     configureLayerShell(m_overlayWindow, {});
 }
 
@@ -110,7 +103,7 @@ void DragSnapDaemon::configureLayerShell(QQuickWindow *window, const QString &mo
         return;
 
     if (auto *layer = LayerShellQt::Window::get(window)) {
-        layer->setLayer(LayerShellQt::Window::LayerOverlay);
+        layer->setLayer(LayerShellQt::Window::LayerTop);
         layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop
                                                         | LayerShellQt::Window::AnchorBottom
                                                         | LayerShellQt::Window::AnchorLeft
@@ -143,7 +136,6 @@ void DragSnapDaemon::stop() {
     m_contextDebounce.stop();
     m_dragTimer.stop();
     m_watchTimer.stop();
-    m_hideDelay.stop();
     m_events.disconnect(this);
     m_events.abort();
     m_controller.cancel();
@@ -273,7 +265,6 @@ void DragSnapDaemon::pollDragSample() {
 
 void DragSnapDaemon::showOverlay(const QString &monitorName, const QRect &monitorBounds, const QString &zoneId,
                                  const SnapRect &rect) {
-    m_hideDelay.stop();
     m_previewVisible = true;
     m_previewZone = zoneId;
     m_targetWidth = rect.width;
@@ -294,16 +285,15 @@ void DragSnapDaemon::showOverlay(const QString &monitorName, const QRect &monito
         configureLayerShell(m_overlayWindow, monitorName);
     }
 
-    if (!m_overlayWindow->isVisible()) {
-        m_overlayWindow->setMask(QRegion(0, 0, 0, 0));
+    if (!m_overlayWindow->isVisible())
         m_overlayWindow->show();
-    }
 }
 
 void DragSnapDaemon::hideOverlay() {
-    if (!m_previewVisible)
+    if (!m_previewVisible && (!m_overlayWindow || !m_overlayWindow->isVisible()))
         return;
     m_previewVisible = false;
     emit previewChanged();
-    m_hideDelay.start();
+    if (m_overlayWindow && m_overlayWindow->isVisible())
+        m_overlayWindow->hide();
 }

@@ -8,7 +8,7 @@ Window {
     id: overlayWin
     visible: false
     color: "transparent"
-    flags: Qt.FramelessWindowHint | Qt.WindowTransparentForInput
+    flags: Qt.FramelessWindowHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
 
     function formatNumber(n) {
         const _lang = translator.language

@@ -6,7 +6,7 @@ namespace {
 constexpr int kIdleStillResetMs = 500;
 constexpr int kPostSnapCooldownMs = 550;
 constexpr int kSameZonePullAwayPx = 40;
-constexpr int kReleaseDivergencePx = 10;
+constexpr int kReleaseDivergencePx = 6;
 
 bool nearRect(const WindowInfo &w, const QRect &r, int tolerance) {
     return qAbs(w.x - r.x()) <= tolerance && qAbs(w.y - r.y()) <= tolerance && qAbs(w.width - r.width()) <= tolerance
@@ -27,7 +27,11 @@ void DragSnapController::setHotzoneSizes(int edgeMargin, int cornerSize) {
 }
 
 void DragSnapController::onMouseDown(const DragSample &sample) {
-    resetDrag();
+    // A new left-mouse press proves any previous drag already ended.
+    if (m_dragging)
+        commitDrop();
+    else
+        resetDrag();
     m_cooldownMs = 0;
     if (!sample.ok || !sample.hasWindow)
         return;
