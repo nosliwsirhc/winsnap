@@ -407,7 +407,6 @@ private slots:
 
         DragSnapController ctrl;
         ctrl.setLayoutContext({mon}, FrameMetrics{10, 2, 30});
-        ctrl.setHasMouseReleaseHook(true);
 
         bool lastVisible = false;
         QString lastPreviewZone;
@@ -480,6 +479,28 @@ private slots:
         QVERIFY(!lastVisible);
         ctrl.onMouseUp(makeSample(600, 400, 800, 600, 700, 410));
         QCOMPARE(snapCount, 1);
+
+        // Drop detected via cursor-window decoupling when Hyprland consumes mouse-up.
+        ctrl.onMouseDown(makeSample(400, 300, 800, 600, 500, 310));
+        ctrl.onSample(makeSample(10, 520, 800, 600, 10, 530), 25);
+        QCOMPARE(lastPreviewZone, QString("left"));
+        ctrl.onSample(makeSample(10, 520, 800, 600, 20, 530), 25);
+        ctrl.onSample(makeSample(10, 520, 800, 600, 30, 530), 25);
+        QCOMPARE(snapCount, 2);
+        QCOMPARE(snappedZone, QString("left"));
+
+        // Post-snap cooldown ignores the window's snap animation.
+        ctrl.onSample(makeSample(12, 74, 800, 600, 40, 530), 50);
+        QVERIFY(!ctrl.isDragging());
+
+        // Drop detected via stillness dwell when releasing with a stationary hand.
+        ctrl.onMouseDown(makeSample(400, 300, 800, 600, 500, 310));
+        ctrl.onSample(makeSample(1700, 520, 800, 600, 1720, 530), 25);
+        QCOMPARE(lastPreviewZone, QString("right"));
+        for (int i = 0; i < 14; ++i)
+            ctrl.onSample(makeSample(1700, 520, 800, 600, 1720, 530), 25);
+        QCOMPARE(snapCount, 3);
+        QCOMPARE(snappedZone, QString("right"));
     }
 
     void hyprSocketParsesBatchSample() {

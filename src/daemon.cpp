@@ -1,5 +1,6 @@
 #include "daemon.h"
 
+#include <QDebug>
 #include <QGuiApplication>
 #include <QRegion>
 #include <QScreen>
@@ -49,19 +50,29 @@ DragSnapDaemon::DragSnapDaemon(QObject *parent)
             });
 
     connect(&m_controller, &DragSnapController::snapRequested, this,
-            [this](const QString &address, const QString &, const SnapRect &rect, const WindowGeometry &beforeDrag,
+            [this](const QString &address, const QString &zone, const SnapRect &rect, const WindowGeometry &beforeDrag,
                    bool wasFloating, int fullscreenMode) {
+                qInfo().noquote() << QStringLiteral("Winsnap: snapping %1 to %2 (%3x%4+%5+%6)")
+                                         .arg(address, zone)
+                                         .arg(rect.width)
+                                         .arg(rect.height)
+                                         .arg(rect.x)
+                                         .arg(rect.y);
                 m_undo.reload();
                 m_undo.recordBeforeSnap(address, beforeDrag);
                 m_hypr.snapWindow(address, rect, wasFloating, fullscreenMode);
                 m_contextDebounce.start();
             });
 
+    connect(&m_hypr, &HyprClient::commandFinished, this, [](bool ok, const QString &error) {
+        if (!ok)
+            qWarning().noquote() << QStringLiteral("Winsnap: snap dispatch failed:") << error;
+    });
+
     connect(&m_events, &QLocalSocket::readyRead, this, [this] { handleEventBytes(m_events.readAll()); });
     connect(&m_events, &QLocalSocket::connected, this, [this] {
         m_eventBuffer.clear();
         m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
-        m_controller.setHasMouseReleaseHook(m_hooksInstalled);
         refreshLayoutContext();
     });
     connect(&m_events, &QLocalSocket::disconnected, this, [this] {
@@ -123,7 +134,6 @@ void DragSnapDaemon::configureLayerShell(QQuickWindow *window, const QString &mo
 
 void DragSnapDaemon::start() {
     m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
-    m_controller.setHasMouseReleaseHook(m_hooksInstalled);
     refreshLayoutContext();
     connectEventSocket();
 }
@@ -187,7 +197,6 @@ void DragSnapDaemon::handleEventLine(const QByteArray &line) {
 
     if (line.startsWith("configreloaded>>")) {
         m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
-        m_controller.setHasMouseReleaseHook(m_hooksInstalled);
         m_contextDebounce.start();
         return;
     }
@@ -248,8 +257,9 @@ void DragSnapDaemon::updateWatchTimer() {
 }
 
 void DragSnapDaemon::pollDragSample() {
+    const int interval = m_dragTimer.isActive() ? m_dragTimer.interval() : m_watchTimer.interval();
     const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
-    m_controller.onSample(sample);
+    m_controller.onSample(sample, interval);
 
     if (m_controller.isDragging()) {
         m_watchTimer.stop();

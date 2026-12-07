@@ -12,9 +12,9 @@
 #include "undostore.h"
 
 // Stateful drag-to-edge Aero Snap controller. Receives active-window/cursor
-// samples and mouse press/release events, emits live preview updates while a
-// floating window is dragged into an edge/corner hotzone, and requests a snap
-// the moment the drag is released.
+// samples and optional mouse press/release events, emits live preview updates
+// while a floating window is dragged into an edge/corner hotzone, and requests
+// a snap as soon as the drag is released.
 class DragSnapController : public QObject {
     Q_OBJECT
 
@@ -23,10 +23,10 @@ public:
 
     void setLayoutContext(const QVector<MonitorInfo> &monitors, const FrameMetrics &metrics);
     void setHotzoneSizes(int edgeMargin, int cornerSize);
-    void setHasMouseReleaseHook(bool hasHook) { m_hasMouseReleaseHook = hasHook; }
+    void setDwellCommitMs(int ms) { m_dwellCommitMs = qBound(150, ms, 2000); }
 
     void onMouseDown(const DragSample &sample);
-    void onSample(const DragSample &sample);
+    void onSample(const DragSample &sample, int elapsedMs = 25);
     void onMouseUp(const DragSample &sample);
     void cancel();
 
@@ -50,7 +50,7 @@ private:
     FrameMetrics m_metrics;
     int m_edgeMargin = 24;
     int m_cornerSize = 110;
-    bool m_hasMouseReleaseHook = true;
+    int m_dwellCommitMs = 320;
 
     bool m_hasBaseline = false;
     WindowInfo m_baselineWindow;
@@ -61,6 +61,8 @@ private:
     QPoint m_lastWindowPos;
     QPoint m_lastCursorPos;
     int m_decoupledTicks = 0;
+    int m_stillMs = 0;
+    int m_cooldownMs = 0;
 
     bool m_previewVisible = false;
     QString m_activeMonitorName;

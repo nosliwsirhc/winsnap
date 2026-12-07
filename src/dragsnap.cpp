@@ -2,6 +2,11 @@
 
 #include <QtGlobal>
 
+namespace {
+constexpr int kIdleStillResetMs = 450;
+constexpr int kPostSnapCooldownMs = 400;
+} // namespace
+
 DragSnapController::DragSnapController(QObject *parent) : QObject(parent) {}
 
 void DragSnapController::setLayoutContext(const QVector<MonitorInfo> &monitors, const FrameMetrics &metrics) {
@@ -16,6 +21,7 @@ void DragSnapController::setHotzoneSizes(int edgeMargin, int cornerSize) {
 
 void DragSnapController::onMouseDown(const DragSample &sample) {
     resetDrag();
+    m_cooldownMs = 0;
     if (!sample.ok || !sample.hasWindow)
         return;
     if (!sample.window.floating || sample.window.fullscreen != 0)
@@ -27,7 +33,21 @@ void DragSnapController::onMouseDown(const DragSample &sample) {
     m_lastCursorPos = sample.cursorPos;
 }
 
-void DragSnapController::onSample(const DragSample &sample) {
+void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
+    const int dt = qMax(1, elapsedMs);
+
+    if (m_cooldownMs > 0) {
+        m_cooldownMs = qMax(0, m_cooldownMs - dt);
+        if (sample.ok && sample.hasWindow) {
+            m_hasBaseline = true;
+            m_baselineWindow = sample.window;
+            m_baselineCursor = sample.cursorPos;
+            m_lastWindowPos = QPoint(sample.window.x, sample.window.y);
+            m_lastCursorPos = sample.cursorPos;
+        }
+        return;
+    }
+
     if (!sample.ok || !sample.hasWindow) {
         if (m_dragging)
             cancel();
@@ -72,6 +92,7 @@ void DragSnapController::onSample(const DragSample &sample) {
             m_dragging = true;
             m_dragOriginWindow = m_baselineWindow;
             m_decoupledTicks = 0;
+            m_stillMs = 0;
             m_lastWindowPos = winPos;
             m_lastCursorPos = sample.cursorPos;
             updatePreviewForSample(sample);
@@ -89,21 +110,46 @@ void DragSnapController::onSample(const DragSample &sample) {
         return;
     }
 
-    // Fallback drop detection when Hyprland mouse-release hooks are unavailable:
-    // if the pointer moves freely while the window stays frozen for two samples,
-    // the drag has ended.
-    if (!m_hasMouseReleaseHook) {
-        const int winDelta = qAbs(winPos.x() - m_lastWindowPos.x()) + qAbs(winPos.y() - m_lastWindowPos.y());
-        const int curDelta = qAbs(sample.cursorPos.x() - m_lastCursorPos.x())
-                             + qAbs(sample.cursorPos.y() - m_lastCursorPos.y());
-        if (winDelta == 0 && curDelta >= 6) {
-            if (++m_decoupledTicks >= 2) {
-                commitDrop();
-                return;
-            }
-        } else {
-            m_decoupledTicks = 0;
+    const int winDelta = qAbs(winPos.x() - m_lastWindowPos.x()) + qAbs(winPos.y() - m_lastWindowPos.y());
+    const int curDx = sample.cursorPos.x() - m_lastCursorPos.x();
+    const int curDy = sample.cursorPos.y() - m_lastCursorPos.y();
+    const int curDelta = qAbs(curDx) + qAbs(curDy);
+
+    // Hyprland's internal drag (titlebar drag or Super+mouse:272) consumes the
+    // left-mouse release event before user keybinds fire, so we detect release
+    // both via cursor-window decoupling (instant when moving the cursor after
+    // letting go) and via a brief stillness dwell (when letting go with a
+    // stationary hand).
+    const MonitorInfo mon = monitorForCursor(sample.cursorPos, win.monitorId);
+    const QRect usable = mon.usableArea();
+    const bool pushingIntoTopBar = (curDx == 0 && curDy < 0 && sample.cursorPos.y() <= usable.top() + m_edgeMargin);
+
+    if (winDelta == 0 && curDelta >= 3 && !pushingIntoTopBar) {
+        if (++m_decoupledTicks >= 2) {
+            commitDrop();
+            return;
         }
+    } else {
+        m_decoupledTicks = 0;
+    }
+
+    if (winDelta == 0 && curDelta <= 1) {
+        m_stillMs += dt;
+        if (!m_activeZone.isEmpty() && m_stillMs >= m_dwellCommitMs) {
+            commitDrop();
+            return;
+        }
+        if (m_activeZone.isEmpty() && m_stillMs >= kIdleStillResetMs) {
+            resetDrag();
+            m_hasBaseline = true;
+            m_baselineWindow = win;
+            m_baselineCursor = sample.cursorPos;
+            m_lastWindowPos = winPos;
+            m_lastCursorPos = sample.cursorPos;
+            return;
+        }
+    } else {
+        m_stillMs = 0;
     }
 
     m_lastWindowPos = winPos;
@@ -194,13 +240,17 @@ void DragSnapController::commitDrop() {
 
     resetDrag();
 
-    if (shouldSnap)
+    if (shouldSnap) {
+        // Ignore the snap animation itself so it isn't mistaken for a new drag.
+        m_cooldownMs = kPostSnapCooldownMs;
         emit snapRequested(address, zone, rect, before, wasFloating, fullscreen);
+    }
 }
 
 void DragSnapController::resetDrag() {
     m_dragging = false;
     m_hasBaseline = false;
     m_decoupledTicks = 0;
+    m_stillMs = 0;
     clearPreview();
 }
