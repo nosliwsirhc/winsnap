@@ -501,6 +501,33 @@ private slots:
             ctrl.onSample(makeSample(1700, 520, 800, 600, 1720, 530), 25);
         QCOMPARE(snapCount, 3);
         QCOMPARE(snappedZone, QString("right"));
+
+        // Dragging a snapped window away into open space restores its pre-snap floating size.
+        int unsnapCount = 0;
+        SnapRect unsnappedRect;
+        bool unsnapWasFloating = true;
+        connect(&ctrl, &DragSnapController::unsnapRequested, this,
+                [&](const QString &, const SnapRect &rect, bool wasFloating, int) {
+                    ++unsnapCount;
+                    unsnappedRect = rect;
+                    unsnapWasFloating = wasFloating;
+                });
+
+        ctrl.onMouseDown(makeSample(snappedRect.x, snappedRect.y, snappedRect.width, snappedRect.height, 1200, 100));
+        ctrl.onSample(makeSample(400, 260, snappedRect.width, snappedRect.height, 700, 270), 25);
+        ctrl.onMouseUp(makeSample(400, 260, snappedRect.width, snappedRect.height, 700, 270));
+        QCOMPARE(unsnapCount, 1);
+        QCOMPARE(unsnappedRect.width, 800);
+        QCOMPARE(unsnappedRect.height, 600);
+        QVERIFY(unsnapWasFloating);
+
+        // Dragging a Hyprland-tiled window into open space switches it to floating mode.
+        ctrl.onMouseDown(makeSample(12, 44, 1704, 1061, 800, 200, false));
+        ctrl.onSample(makeSample(200, 180, 1704, 1061, 988, 336, false), 25);
+        ctrl.onMouseUp(makeSample(200, 180, 1704, 1061, 988, 336, false));
+        QCOMPARE(unsnapCount, 2);
+        QVERIFY(!unsnapWasFloating);
+        QVERIFY(unsnappedRect.width <= 1100);
     }
 
     void hyprSocketParsesBatchSample() {

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QPoint>
 #include <QRect>
+#include <QSize>
 #include <QString>
 #include <QVector>
 #include <optional>
@@ -12,9 +14,9 @@
 #include "undostore.h"
 
 // Stateful drag-to-edge Aero Snap controller. Receives active-window/cursor
-// samples and optional mouse press/release events, emits live preview updates
-// while a floating window is dragged into an edge/corner hotzone, and requests
-// a snap as soon as the drag is released.
+// samples and mouse press/release events, emits live preview updates while a
+// window is dragged into an edge/corner hotzone, requests a snap on release,
+// and restores pre-snap floating size when a snapped window is dragged away.
 class DragSnapController : public QObject {
     Q_OBJECT
 
@@ -38,12 +40,20 @@ signals:
                         const SnapRect &rect);
     void snapRequested(const QString &address, const QString &zoneId, const SnapRect &rect,
                        const WindowGeometry &beforeDrag, bool wasFloating, int fullscreenMode);
+    void unsnapRequested(const QString &address, const SnapRect &restoredRect, bool wasFloating, int fullscreenMode);
 
 private:
+    struct SnappedMemory {
+        QString zoneId;
+        QRect snappedClientRect;
+        QSize originalFloatingSize;
+    };
+
     MonitorInfo monitorForCursor(const QPoint &cursor, int fallbackMonitorId) const;
     void updatePreviewForSample(const DragSample &sample);
     void clearPreview();
     void commitDrop();
+    void maybeUnsnapOnDrop(const WindowInfo &win, const QPoint &cursor);
     void resetDrag();
 
     QVector<MonitorInfo> m_monitors;
@@ -52,12 +62,16 @@ private:
     int m_cornerSize = 110;
     int m_dwellCommitMs = 320;
 
+    QHash<QString, SnappedMemory> m_snapped;
+
     bool m_hasBaseline = false;
     WindowInfo m_baselineWindow;
     QPoint m_baselineCursor;
 
     bool m_dragging = false;
+    bool m_dragMovedFar = false;
     WindowInfo m_dragOriginWindow;
+    WindowInfo m_lastWindow;
     QPoint m_lastWindowPos;
     QPoint m_lastCursorPos;
     int m_decoupledTicks = 0;
