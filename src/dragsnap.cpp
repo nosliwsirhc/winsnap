@@ -72,6 +72,12 @@ bool DragSnapController::isReleasedByOffset(const QPoint &winPos, const QPoint &
 }
 
 void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
+    // Compositor-driven drags (CDragStateController) are owned exclusively by
+    // onDragMove / onDragEnd so 25 ms polling cannot race with or cancel them
+    // (for example while a dragged tiled window still reports floating=false).
+    if (m_dragging && m_dragDrivenByCompositor)
+        return;
+
     const int dt = qMax(1, elapsedMs);
 
     if (m_cooldownMs > 0) {

@@ -53,6 +53,7 @@ UndoStore::UndoStore(const QString &filePath)
 
 void UndoStore::reload() {
     m_entries.clear();
+    m_order.clear();
     QFile file(m_filePath);
     if (!file.open(QIODevice::ReadOnly))
         return;
@@ -73,8 +74,10 @@ void UndoStore::reload() {
             if (const auto g = fromJson(val.toObject()))
                 stacks.redo.append(*g);
         }
-        if (!stacks.undo.isEmpty() || !stacks.redo.isEmpty())
+        if (!stacks.undo.isEmpty() || !stacks.redo.isEmpty()) {
             m_entries.insert(it.key(), stacks);
+            m_order.append(it.key());
+        }
     }
 }
 
@@ -116,8 +119,16 @@ void UndoStore::recordBeforeSnap(const QString &address, const WindowGeometry &b
     while (stacks.undo.size() > kMaxHistoryPerWindow)
         stacks.undo.removeFirst();
     stacks.redo.clear();
+    touch(address);
     trim();
     save();
+}
+
+std::optional<WindowGeometry> UndoStore::peekUndo(const QString &address) const {
+    const auto it = m_entries.constFind(address);
+    if (it == m_entries.constEnd() || it->undo.isEmpty())
+        return std::nullopt;
+    return it->undo.last();
 }
 
 std::optional<WindowGeometry> UndoStore::popUndo(const QString &address, const WindowGeometry &currentForRedo) {
@@ -130,6 +141,7 @@ std::optional<WindowGeometry> UndoStore::popUndo(const QString &address, const W
         while (it->redo.size() > kMaxHistoryPerWindow)
             it->redo.removeFirst();
     }
+    touch(address);
     save();
     return previous;
 }
@@ -144,6 +156,7 @@ std::optional<WindowGeometry> UndoStore::popRedo(const QString &address, const W
         while (it->undo.size() > kMaxHistoryPerWindow)
             it->undo.removeFirst();
     }
+    touch(address);
     save();
     return next;
 }
@@ -158,7 +171,14 @@ bool UndoStore::canRedo(const QString &address) const {
     return it != m_entries.constEnd() && !it->redo.isEmpty();
 }
 
+void UndoStore::touch(const QString &address) {
+    m_order.removeAll(address);
+    m_order.append(address);
+}
+
 void UndoStore::trim() {
-    while (m_entries.size() > kMaxTrackedWindows)
-        m_entries.erase(m_entries.begin());
+    while (m_entries.size() > kMaxTrackedWindows && !m_order.isEmpty()) {
+        const QString oldest = m_order.takeFirst();
+        m_entries.remove(oldest);
+    }
 }

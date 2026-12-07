@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QSaveFile>
 #include <QScreen>
 #include <LayerShellQt/Window>
 
@@ -104,6 +105,7 @@ DragSnapDaemon::DragSnapDaemon(QObject *parent)
         refreshLayoutContext();
     });
     connect(&m_events, &QLocalSocket::disconnected, this, [this] {
+        m_mouseDown = false;
         m_dragTimer.stop();
         m_watchTimer.stop();
         m_controller.cancel();
@@ -163,10 +165,15 @@ void DragSnapDaemon::configureLayerShell(QQuickWindow *window, const QString &mo
 }
 
 void DragSnapDaemon::start() {
-    loadHelperPlugin();
-    if (!m_pluginLoaded)
-        m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
-    refreshLayoutContext();
+    // Loading the helper plugin and initial layout snapshot happens once the
+    // event socket connects (avoiding a duplicate load/refresh on startup).
+    if (m_eventSocket.isEmpty()) {
+        loadHelperPlugin();
+        if (!m_pluginLoaded)
+            m_hooksInstalled = HyprSocket::installMouseHooks(m_cmdSocket);
+        refreshLayoutContext();
+        return;
+    }
     connectEventSocket();
 }
 
@@ -196,21 +203,33 @@ void DragSnapDaemon::loadHelperPlugin() {
     // Stage a content-hashed copy in XDG_RUNTIME_DIR so glibc's dlopen cache
     // loads updated builds immediately without requiring a compositor restart.
     QString loadPath = sourcePath;
+    QString stagedFileName;
     QFile srcFile(sourcePath);
     const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
     if (!runtimeDir.isEmpty() && srcFile.open(QIODevice::ReadOnly)) {
         const QByteArray bytes = srcFile.readAll();
         const QString hash = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().left(12));
-        const QString staged = runtimeDir + QStringLiteral("/winsnap-hypr-") + hash + QStringLiteral(".so");
+        stagedFileName = QStringLiteral("winsnap-hypr-") + hash + QStringLiteral(".so");
+        const QString staged = runtimeDir + QLatin1Char('/') + stagedFileName;
         if (!QFileInfo::exists(staged)) {
-            QFile out(staged);
-            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                out.write(bytes);
-                out.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-            }
+            QSaveFile out(staged);
+            out.setDirectWriteFallback(false);
+            if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit())
+                QFile::setPermissions(staged, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         }
         if (QFileInfo::exists(staged))
             loadPath = staged;
+    }
+
+    if (m_pluginLoaded && !m_pluginPath.isEmpty() && m_pluginPath != loadPath)
+        unloadHelperPlugin();
+
+    if (!runtimeDir.isEmpty() && !stagedFileName.isEmpty()) {
+        QDir rtDir(runtimeDir);
+        for (const QString &entry : rtDir.entryList({QStringLiteral("winsnap-hypr-*.so")}, QDir::Files)) {
+            if (entry != stagedFileName)
+                rtDir.remove(entry);
+        }
     }
 
     m_pluginPath = loadPath;
@@ -262,6 +281,10 @@ void DragSnapDaemon::handleEventBytes(const QByteArray &chunk) {
 
 void DragSnapDaemon::handleEventLine(const QByteArray &line) {
     if (line.startsWith("custom>>winsnap_drag_move,")) {
+        // Compositor owns this drag; stop fallback polling timers so they
+        // never race with onDragMove / onDragEnd.
+        m_dragTimer.stop();
+        m_watchTimer.stop();
         const bool draggingTiled = line.endsWith(",1");
         const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
         m_controller.onDragMove(sample, draggingTiled);
@@ -277,18 +300,20 @@ void DragSnapDaemon::handleEventLine(const QByteArray &line) {
         return;
     }
 
-    if (line == "custom>>winsnap_btn_down" || line == "custom>>winsnap_down") {
+    if (line == "custom>>winsnap_btn_down" || (!m_pluginLoaded && line == "custom>>winsnap_down")) {
         m_mouseDown = true;
         const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
         m_controller.onMouseDown(sample);
-        if (m_pluginLoaded || (sample.ok && sample.hasWindow && sample.window.floating && sample.window.fullscreen == 0)) {
+        // Only poll for floating windows (e.g. hyprbars titlebar drags); tiled
+        // drags are pushed directly by CDragStateController via winsnap_drag_move.
+        if (sample.ok && sample.hasWindow && sample.window.floating && sample.window.fullscreen == 0) {
             if (!m_dragTimer.isActive())
                 m_dragTimer.start();
         }
         return;
     }
 
-    if (line == "custom>>winsnap_btn_up" || line == "custom>>winsnap_up") {
+    if (line == "custom>>winsnap_btn_up" || (!m_pluginLoaded && line == "custom>>winsnap_up")) {
         m_mouseDown = false;
         m_dragTimer.stop();
         const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);

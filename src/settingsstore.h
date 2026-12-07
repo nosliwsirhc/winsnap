@@ -19,7 +19,7 @@ public:
     int edgeMargin() const { return m_edgeMargin; }
     int cornerSize() const { return m_cornerSize; }
 
-    void reload();
+    bool reload();
     bool save() const;
     QString filePath() const { return m_filePath; }
 

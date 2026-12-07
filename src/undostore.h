@@ -23,6 +23,7 @@ public:
     bool save() const;
 
     void recordBeforeSnap(const QString &address, const WindowGeometry &before);
+    std::optional<WindowGeometry> peekUndo(const QString &address) const;
     std::optional<WindowGeometry> popUndo(const QString &address, const WindowGeometry &currentForRedo);
     std::optional<WindowGeometry> popRedo(const QString &address, const WindowGeometry &currentForUndo);
 
@@ -38,8 +39,10 @@ private:
     };
 
     static QString defaultFilePath();
+    void touch(const QString &address);
     void trim();
 
     QString m_filePath;
     QHash<QString, Stacks> m_entries;
+    QStringList m_order;
 };

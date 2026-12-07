@@ -129,6 +129,7 @@ private:
     bool m_magneticSnap = false;
     int m_magneticGap = 10;
     bool m_dragServiceRunning = false;
+    bool m_serviceCheckRunning = false;
     bool m_allWorkspaces = false;
     bool m_demoMode = false;
     QString m_statusKey;

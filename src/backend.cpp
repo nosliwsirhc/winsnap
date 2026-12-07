@@ -44,7 +44,18 @@ Backend::Backend(HyprClient *client, const QString &undoFilePath, QObject *paren
     });
     connect(m_client, &HyprClient::hyprlandEvent, this, [this] {
         if (!m_demoMode)
-            refresh();
+            m_client->refresh();
+    });
+    connect(&m_settings, &SettingsStore::changed, this, [this] {
+        if (m_demoMode)
+            return;
+        const int nextGap = m_settings.hasCustomGap() ? m_settings.gap() : qBound(0, m_snapshot.gapsOut, 48);
+        if (nextGap != m_gap) {
+            m_gap = nextGap;
+            m_gapInitialized = true;
+            emit settingsChanged();
+            updatePreviewRect();
+        }
     });
     connect(m_client, &HyprClient::commandFinished, this, [this](bool ok, const QString &error) {
         if (!ok) {
@@ -88,6 +99,8 @@ void Backend::applySnapshot(const HyprSnapshot &snapshot) {
     }
 
     clearError();
+    if (!m_demoMode)
+        m_undo.reload();
     if (!m_gapInitialized) {
         m_gap = qBound(0, m_snapshot.gapsOut, 48);
         m_gapInitialized = true;
@@ -400,6 +413,8 @@ void Backend::snap(const QString &zoneId) {
     if (!rect)
         return;
 
+    if (!m_demoMode)
+        m_undo.reload();
     m_undo.recordBeforeSnap(win->address, WindowGeometry{win->x, win->y, win->width, win->height, win->floating});
 
     if (m_demoMode) {
@@ -440,6 +455,8 @@ void Backend::undo() {
     const WindowInfo *win = currentWindowInfo();
     if (!win)
         return;
+    if (!m_demoMode)
+        m_undo.reload();
     const WindowGeometry current{win->x, win->y, win->width, win->height, win->floating};
     const auto prev = m_undo.popUndo(win->address, current);
     if (!prev)
@@ -475,6 +492,8 @@ void Backend::redo() {
     const WindowInfo *win = currentWindowInfo();
     if (!win)
         return;
+    if (!m_demoMode)
+        m_undo.reload();
     const WindowGeometry current{win->x, win->y, win->width, win->height, win->floating};
     const auto next = m_undo.popRedo(win->address, current);
     if (!next)
@@ -588,8 +607,12 @@ void Backend::setDragServiceEnabled(bool enabled) {
 }
 
 void Backend::queryDragServiceStatus() {
+    if (m_serviceCheckRunning)
+        return;
+    m_serviceCheckRunning = true;
     auto *proc = new QProcess(this);
     connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus status) {
+        m_serviceCheckRunning = false;
         proc->deleteLater();
         const bool active = status == QProcess::NormalExit && exitCode == 0;
         if (active != m_dragServiceRunning) {
@@ -597,9 +620,11 @@ void Backend::queryDragServiceStatus() {
             emit settingsChanged();
         }
     });
-    connect(proc, &QProcess::errorOccurred, this, [proc](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart)
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            m_serviceCheckRunning = false;
             proc->deleteLater();
+        }
     });
     proc->start(QStringLiteral("systemctl"), {QStringLiteral("--user"), QStringLiteral("is-active"),
                                               QStringLiteral("--quiet"), QStringLiteral("winsnap.service")});

@@ -15,6 +15,7 @@
 #include <QUrl>
 
 #include <csignal>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include "backend.h"
@@ -37,7 +38,7 @@ void handleUnixSignal(int) {
 }
 
 void installSignalShutdown(QCoreApplication &app) {
-    if (::pipe(g_signalPipe) != 0)
+    if (::pipe2(g_signalPipe, O_NONBLOCK | O_CLOEXEC) != 0)
         return;
     std::signal(SIGINT, handleUnixSignal);
     std::signal(SIGTERM, handleUnixSignal);

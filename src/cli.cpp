@@ -6,6 +6,7 @@
 #include <QProcess>
 
 #include "hyprclient.h"
+#include "settingsstore.h"
 #include "snaplayout.h"
 #include "undostore.h"
 
@@ -132,7 +133,7 @@ bool isCliInvocation(int argc, char *argv[]) {
 }
 
 int run(const QStringList &arguments, HyprClient &client, const QString &undoFilePath, QTextStream &out,
-        QTextStream &err) {
+        QTextStream &err, const QString &settingsFilePath) {
     if (arguments.isEmpty() || arguments.contains("--help") || arguments.contains("-h") || arguments.first() == "help") {
         printUsage(out);
         return 0;
@@ -237,7 +238,8 @@ int run(const QStringList &arguments, HyprClient &client, const QString &undoFil
     }
 
     if (cmd == "zones") {
-        int gap = snap.gapsOut;
+        SettingsStore settings(settingsFilePath);
+        int gap = settings.hasCustomGap() ? settings.gap() : snap.gapsOut;
         QString optErr;
         if (!parseOptionInt(rest, "--gap", &gap, &optErr)) {
             err << "winsnap: " << optErr << "\n";
@@ -305,7 +307,7 @@ int run(const QStringList &arguments, HyprClient &client, const QString &undoFil
             out << QJsonDocument(QJsonObject{
                                      {"enabled", enabled},
                                      {"gap", gap},
-                                     {"respectGaps", true},
+                                     {"respectGaps", action == "status" ? snap.magneticRespectGaps : true},
                                  })
                        .toJson(QJsonDocument::Indented);
         } else {
@@ -328,7 +330,8 @@ int run(const QStringList &arguments, HyprClient &client, const QString &undoFil
             err << "winsnap: " << optErr << "\n";
             return 1;
         }
-        int gap = snap.gapsOut;
+        SettingsStore settings(settingsFilePath);
+        int gap = settings.hasCustomGap() ? settings.gap() : snap.gapsOut;
         if (!parseOptionInt(rest, "--gap", &gap, &optErr)) {
             err << "winsnap: " << optErr << "\n";
             return 1;
@@ -342,8 +345,7 @@ int run(const QStringList &arguments, HyprClient &client, const QString &undoFil
 
         UndoStore undo(undoFilePath);
         if (rawZone == "restore" || rawZone == "undo") {
-            const WindowGeometry current{target->x, target->y, target->width, target->height, target->floating};
-            const auto prev = undo.popUndo(target->address, current);
+            const auto prev = undo.peekUndo(target->address);
             if (!prev) {
                 err << "winsnap: no saved geometry to restore for " << target->address << "\n";
                 return 1;
@@ -354,6 +356,8 @@ int run(const QStringList &arguments, HyprClient &client, const QString &undoFil
                 err << "winsnap: " << cmdErr << "\n";
                 return 1;
             }
+            const WindowGeometry current{target->x, target->y, target->width, target->height, target->floating};
+            undo.popUndo(target->address, current);
             if (json) {
                 out << QJsonDocument(QJsonObject{
                                          {"action", "restore"},
@@ -385,13 +389,13 @@ int run(const QStringList &arguments, HyprClient &client, const QString &undoFil
             return 1;
         }
 
-        undo.recordBeforeSnap(target->address,
-                              WindowGeometry{target->x, target->y, target->width, target->height, target->floating});
         QString cmdErr;
         if (!client.snapWindowSync(target->address, *rect, target->floating, target->fullscreen, &cmdErr)) {
             err << "winsnap: " << cmdErr << "\n";
             return 1;
         }
+        undo.recordBeforeSnap(target->address,
+                              WindowGeometry{target->x, target->y, target->width, target->height, target->floating});
 
         if (json) {
             out << QJsonDocument(QJsonObject{

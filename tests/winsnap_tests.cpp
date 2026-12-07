@@ -294,7 +294,12 @@ public:
     HyprSnapshot fetchSnapshotSync() override { return snapshot; }
 
     bool snapWindowSync(const QString &address, const SnapRect &rect, bool wasFloating, int fullscreenMode,
-                        QString *) override {
+                        QString *error) override {
+        if (failSnapSync) {
+            if (error)
+                *error = QStringLiteral("simulated failure");
+            return false;
+        }
         snapCalls.append(SnapCall{address, rect, wasFloating, fullscreenMode});
         for (WindowInfo &w : snapshot.windows) {
             if (w.address == address) {
@@ -322,6 +327,7 @@ public:
     QVector<SnapCall> snapCalls;
     int refreshCalls = 0;
     int magneticCalls = 0;
+    bool failSnapSync = false;
     QString lastFocused;
 };
 
@@ -508,7 +514,12 @@ private slots:
 
         // Dragging a tiled window to the right edge via Hyprland's DragController
         // previews Right Half and converts it to floating (wasFloating == false) on release.
+        // Polling samples arriving mid-drag with floating=false must NOT cancel it.
         ctrl.onDragMove(makeSample(12, 44, 1704, 1061, 1720, 510, false), true);
+        QVERIFY(ctrl.isDragging());
+        QVERIFY(lastVisible);
+        QCOMPARE(lastPreviewZone, QString("right"));
+        ctrl.onSample(makeSample(12, 44, 1704, 1061, 1720, 510, false), 25);
         QVERIFY(ctrl.isDragging());
         QVERIFY(lastVisible);
         QCOMPARE(lastPreviewZone, QString("right"));
@@ -545,6 +556,12 @@ private slots:
         SettingsStore reader(path);
         QVERIFY(reader.hasCustomGap());
         QCOMPARE(reader.gap(), 16);
+        // Unchanged reload reports false; deleting the file resets custom gap.
+        QVERIFY(!reader.reload());
+        QVERIFY(QFile::remove(path));
+        QVERIFY(reader.reload());
+        QVERIFY(!reader.hasCustomGap());
+        QCOMPARE(reader.gap(), 10);
     }
 
     void hyprctlBatchParserHandlesMissingOptions() {
@@ -635,6 +652,33 @@ private slots:
         QVERIFY(redone.has_value());
         QCOMPARE(redone->x, 12);
         QCOMPARE(redone->width, 845);
+
+        // Recording more than 64 windows evicts the oldest entry, never the newest.
+        for (int i = 0; i < 70; ++i)
+            reloaded.recordBeforeSnap(QStringLiteral("0x%1").arg(i + 100), WindowGeometry{i, i, 400, 300, true});
+        QVERIFY(!reloaded.canUndo("0x1"));
+        QVERIFY(!reloaded.canUndo("0x100"));
+        QVERIFY(reloaded.canUndo("0x169"));
+    }
+
+    void backendReloadsExternalUndoHistory() {
+        QTemporaryDir dir;
+        const QString undoPath = dir.filePath("undo.json");
+        FakeHyprClient fake;
+        Backend backend(&fake, undoPath, nullptr, dir.filePath("settings.json"));
+        backend.refresh();
+        QVERIFY(!backend.canUndo());
+
+        // Simulate the background daemon or CLI recording a snap externally.
+        UndoStore external(undoPath);
+        external.recordBeforeSnap("0xaaa1", WindowGeometry{111, 222, 777, 555, true});
+
+        backend.refresh();
+        QVERIFY(backend.canUndo());
+        backend.undo();
+        QCOMPARE(fake.snapCalls.size(), 1);
+        QCOMPARE(fake.snapCalls.last().rect.x, 111);
+        QCOMPARE(fake.snapCalls.last().rect.width, 777);
     }
 
     void backendSnapsUndoesAndTogglesMagneticSnap() {
@@ -672,13 +716,14 @@ private slots:
     void cliSnapsRestoresAndReportsJson() {
         QTemporaryDir dir;
         const QString undoPath = dir.filePath("undo.json");
+        const QString settingsPath = dir.filePath("settings.json");
         FakeHyprClient fake;
 
         // 1. Snap active window to right half.
         {
             QString outStr, errStr;
             QTextStream out(&outStr), err(&errStr);
-            const int code = Cli::run({"snap", "right", "--json"}, fake, undoPath, out, err);
+            const int code = Cli::run({"snap", "right", "--json"}, fake, undoPath, out, err, settingsPath);
             QCOMPARE(code, 0);
             QVERIFY(errStr.isEmpty());
             const QJsonObject obj = QJsonDocument::fromJson(outStr.toUtf8()).object();
@@ -686,11 +731,23 @@ private slots:
             QCOMPARE(obj.value("window").toString(), QString("0xaaa1"));
         }
 
+        // 1b. Failed restore must not lose the persisted undo entry.
+        {
+            fake.failSnapSync = true;
+            QString outStr, errStr;
+            QTextStream out(&outStr), err(&errStr);
+            const int code = Cli::run({"snap", "restore"}, fake, undoPath, out, err, settingsPath);
+            QCOMPARE(code, 1);
+            fake.failSnapSync = false;
+            UndoStore check(undoPath);
+            QVERIFY(check.canUndo("0xaaa1"));
+        }
+
         // 2. Restore from persisted undo file.
         {
             QString outStr, errStr;
             QTextStream out(&outStr), err(&errStr);
-            const int code = Cli::run({"snap", "restore", "--json"}, fake, undoPath, out, err);
+            const int code = Cli::run({"snap", "restore", "--json"}, fake, undoPath, out, err, settingsPath);
             QCOMPARE(code, 0);
             const QJsonObject obj = QJsonDocument::fromJson(outStr.toUtf8()).object();
             QCOMPARE(obj.value("action").toString(), QString("restore"));
@@ -698,22 +755,58 @@ private slots:
             QCOMPARE(obj.value("width").toInt(), 900);
         }
 
-        // 3. Toggle magnetic snap via CLI.
+        // 2b. Failed snap must not record a bogus undo entry.
+        {
+            fake.failSnapSync = true;
+            QString outStr, errStr;
+            QTextStream out(&outStr), err(&errStr);
+            const int code = Cli::run({"snap", "left"}, fake, undoPath, out, err, settingsPath);
+            QCOMPARE(code, 1);
+            fake.failSnapSync = false;
+            UndoStore check(undoPath);
+            QVERIFY(!check.canUndo("0xaaa1"));
+        }
+
+        // 2c. Saved SettingsStore gap is respected by CLI zones when --gap is omitted.
+        {
+            SettingsStore settings(settingsPath);
+            settings.setGap(20);
+            QString outStr, errStr;
+            QTextStream out(&outStr), err(&errStr);
+            const int code = Cli::run({"zones", "--json"}, fake, undoPath, out, err, settingsPath);
+            QCOMPARE(code, 0);
+            const QJsonObject obj = QJsonDocument::fromJson(outStr.toUtf8()).object();
+            QCOMPARE(obj.value("gap").toInt(), 20);
+        }
+
+        // 3. Magnetic status reports actual respectGaps from Hyprland snapshot.
+        {
+            fake.snapshot.magneticRespectGaps = false;
+            QString outStr, errStr;
+            QTextStream out(&outStr), err(&errStr);
+            const int code = Cli::run({"magnetic", "status", "--json"}, fake, undoPath, out, err, settingsPath);
+            QCOMPARE(code, 0);
+            const QJsonObject obj = QJsonDocument::fromJson(outStr.toUtf8()).object();
+            QCOMPARE(obj.value("respectGaps").toBool(), false);
+        }
+
+        // 3b. Toggle magnetic snap via CLI.
         {
             QString outStr, errStr;
             QTextStream out(&outStr), err(&errStr);
-            const int code = Cli::run({"magnetic", "on", "--gap", "14", "--json"}, fake, undoPath, out, err);
+            const int code = Cli::run({"magnetic", "on", "--gap", "14", "--json"}, fake, undoPath, out, err, settingsPath);
             QCOMPARE(code, 0);
             const QJsonObject obj = QJsonDocument::fromJson(outStr.toUtf8()).object();
             QVERIFY(obj.value("enabled").toBool());
             QCOMPARE(obj.value("gap").toInt(), 14);
+            QCOMPARE(obj.value("respectGaps").toBool(), true);
         }
 
         // 4. Unknown zone fails with exit code 1 and stderr message.
         {
             QString outStr, errStr;
             QTextStream out(&outStr), err(&errStr);
-            const int code = Cli::run({"snap", "nowhere"}, fake, undoPath, out, err);
+            const int code = Cli::run({"snap", "nowhere"}, fake, undoPath, out, err, settingsPath);
             QCOMPARE(code, 1);
             QVERIFY(errStr.contains("unknown zone"));
         }

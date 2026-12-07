@@ -16,14 +16,16 @@ QString SettingsStore::defaultFilePath() {
 SettingsStore::SettingsStore(const QString &filePath, QObject *parent)
     : QObject(parent), m_filePath(filePath.isEmpty() ? defaultFilePath() : filePath) {
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] {
-        reload();
+        const bool diff = reload();
         armWatcher();
-        emit changed();
+        if (diff)
+            emit changed();
     });
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] {
-        reload();
+        const bool diff = reload();
         armWatcher();
-        emit changed();
+        if (diff)
+            emit changed();
     });
     reload();
     armWatcher();
@@ -46,24 +48,38 @@ void SettingsStore::armWatcher() {
         m_watcher.addPath(dir.absolutePath());
 }
 
-void SettingsStore::reload() {
+bool SettingsStore::reload() {
+    int nextGap = 10;
+    bool nextHasCustomGap = false;
+    int nextEdgeMargin = 24;
+    int nextCornerSize = 110;
+
     QFile file(m_filePath);
-    if (!file.open(QIODevice::ReadOnly))
-        return;
+    if (file.exists()) {
+        if (!file.open(QIODevice::ReadOnly))
+            return false;
+        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+        if (!doc.isObject())
+            return false;
 
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
-        return;
-
-    const QJsonObject obj = doc.object();
-    if (obj.contains("gap")) {
-        m_gap = qBound(0, obj.value("gap").toInt(m_gap), 48);
-        m_hasCustomGap = true;
+        const QJsonObject obj = doc.object();
+        if (obj.contains("gap")) {
+            nextGap = qBound(0, obj.value("gap").toInt(nextGap), 48);
+            nextHasCustomGap = true;
+        }
+        if (obj.contains("edgeMargin"))
+            nextEdgeMargin = qBound(8, obj.value("edgeMargin").toInt(nextEdgeMargin), 64);
+        if (obj.contains("cornerSize"))
+            nextCornerSize = qBound(48, obj.value("cornerSize").toInt(nextCornerSize), 240);
     }
-    if (obj.contains("edgeMargin"))
-        m_edgeMargin = qBound(8, obj.value("edgeMargin").toInt(m_edgeMargin), 64);
-    if (obj.contains("cornerSize"))
-        m_cornerSize = qBound(48, obj.value("cornerSize").toInt(m_cornerSize), 240);
+
+    const bool diff = (nextGap != m_gap) || (nextHasCustomGap != m_hasCustomGap)
+                      || (nextEdgeMargin != m_edgeMargin) || (nextCornerSize != m_cornerSize);
+    m_gap = nextGap;
+    m_hasCustomGap = nextHasCustomGap;
+    m_edgeMargin = nextEdgeMargin;
+    m_cornerSize = nextCornerSize;
+    return diff;
 }
 
 bool SettingsStore::save() const {

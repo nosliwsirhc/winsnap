@@ -37,17 +37,19 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (serverHash != clientHash)
         throw std::runtime_error("[winsnap-hypr] Hyprland ABI mismatch");
 
-    g_buttonListener = Event::bus()->m_events.input.mouse.button.listen(
-        [](IPointer::SButtonEvent ev, Event::SCallbackInfo &) {
-            if (ev.button != BTN_LEFT)
-                return;
-            if (auto &sock = IPC::Socket2::sock()) {
-                sock->postEvent(IPC::Socket2::SEvent{
-                    "custom",
-                    ev.state == WL_POINTER_BUTTON_STATE_PRESSED ? "winsnap_btn_down" : "winsnap_btn_up",
-                });
-            }
-        });
+    if (auto &bus = Event::bus()) {
+        g_buttonListener = bus->m_events.input.mouse.button.listen(
+            [](IPointer::SButtonEvent ev, Event::SCallbackInfo &) {
+                if (ev.button != BTN_LEFT)
+                    return;
+                if (auto &sock = IPC::Socket2::sock()) {
+                    sock->postEvent(IPC::Socket2::SEvent{
+                        "custom",
+                        ev.state == WL_POINTER_BUTTON_STATE_PRESSED ? "winsnap_btn_down" : "winsnap_btn_up",
+                    });
+                }
+            });
+    }
 
     if (g_layoutManager && g_layoutManager->dragController()) {
         auto &dc = g_layoutManager->dragController();
@@ -79,7 +81,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         });
     }
 
-    return {"winsnap-hypr", "Read-only pointer and drag observer for Winsnap", "Winsnap", "0.2.0"};
+    return {"winsnap-hypr", "Read-only pointer and drag observer for Winsnap", "Winsnap", "0.2.1"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

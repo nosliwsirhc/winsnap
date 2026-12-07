@@ -369,13 +369,16 @@ ApplicationWindow {
                                 border.width: 1
                                 clip: true
 
-                                // Existing windows on the monitor.
+                                // Existing windows on the selected window's monitor and workspace.
                                 Repeater {
                                     model: backend.windows
                                     delegate: Rectangle {
                                         required property int index
                                         required property var modelData
                                         readonly property bool isCurrent: index === backend.selectedIndex
+                                        visible: backend.selectedWindow.address === undefined
+                                                 || (modelData.workspaceId === backend.selectedWindow.workspaceId
+                                                     && modelData.monitorId === backend.selectedWindow.monitorId)
                                         x: modelData.relX * monitorCanvas.width
                                         y: modelData.relY * monitorCanvas.height
                                         width: Math.max(12, modelData.relW * monitorCanvas.width)

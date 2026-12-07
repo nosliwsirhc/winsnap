@@ -210,7 +210,9 @@ bool snapWindow(const QString &socketPath, const QString &address, const SnapRec
 
     const QByteArray batch = QByteArrayLiteral("[[BATCH]]") + cmds.join(QStringLiteral(" ; ")).toUtf8();
     const QByteArray resp = request(socketPath, batch);
-    return !resp.trimmed().isEmpty() && !resp.toLower().contains("error") && !resp.toLower().contains("unknown");
+    const QByteArray lower = resp.trimmed().toLower();
+    return lower.contains("ok") && !lower.contains("error") && !lower.contains("unknown")
+           && !lower.contains("invalid") && !lower.contains("not found");
 }
 
 } // namespace HyprSocket
