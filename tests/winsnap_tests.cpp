@@ -480,24 +480,29 @@ private slots:
         ctrl.onMouseUp(makeSample(600, 400, 800, 600, 700, 410));
         QCOMPARE(snapCount, 1);
 
-        // Drop detected via cursor-window decoupling when Hyprland consumes mouse-up,
-        // preserving the edge zone even as the pointer moves back off the edge after release.
-        ctrl.onMouseDown(makeSample(400, 300, 800, 600, 500, 310));
-        ctrl.onSample(makeSample(10, 520, 800, 600, 10, 530), 25);
-        QCOMPARE(lastPreviewZone, QString("left"));
-        // Pausing mid-drag while still holding the button must NEVER snap early.
-        for (int i = 0; i < 20; ++i)
-            ctrl.onSample(makeSample(10, 520, 800, 600, 10, 530), 25);
+        // Clamping at the right edge (e.g. hyprbars keepTitlebarReachable) must
+        // NEVER false-fire mid-drag while pushing outward OR backing up while still clamped.
+        ctrl.onMouseDown(makeSample(400, 300, 800, 600, 700, 310));
+        // Drag freely toward right edge; grab offset is (300, 10).
+        ctrl.onSample(makeSample(1200, 500, 800, 600, 1500, 510), 25);
+        // Hit right edge: window.x clamped at 1400 while cursor pushes 1705 -> 1725 -> 1712.
+        ctrl.onSample(makeSample(1400, 500, 800, 600, 1705, 510), 25);
+        QCOMPARE(lastPreviewZone, QString("right"));
+        ctrl.onSample(makeSample(1400, 500, 800, 600, 1720, 510), 25);
+        ctrl.onSample(makeSample(1400, 500, 800, 600, 1727, 510), 25);
+        ctrl.onSample(makeSample(1400, 500, 800, 600, 1712, 510), 25);
         QCOMPARE(snapCount, 1);
         QVERIFY(ctrl.isDragging());
-        // Once released and the pointer moves off the edge while window stays still, it snaps cleanly.
-        ctrl.onSample(makeSample(10, 520, 800, 600, 30, 530), 25);
-        ctrl.onSample(makeSample(10, 520, 800, 600, 60, 530), 25);
+
+        // Once released, moving the pointer inward past expectedWinPos (cursor.x - 300 < 1400 - 10)
+        // proves the mouse button is up and commits the snap to Right Half cleanly.
+        ctrl.onSample(makeSample(1400, 500, 800, 600, 1680, 510), 25);
+        ctrl.onSample(makeSample(1400, 500, 800, 600, 1660, 510), 25);
         QCOMPARE(snapCount, 2);
-        QCOMPARE(snappedZone, QString("left"));
+        QCOMPARE(snappedZone, QString("right"));
 
         // Post-snap cooldown ignores the window's snap animation.
-        ctrl.onSample(makeSample(12, 74, 800, 600, 70, 530), 50);
+        ctrl.onSample(makeSample(871, 74, 800, 600, 1650, 510), 50);
         QVERIFY(!ctrl.isDragging());
     }
 

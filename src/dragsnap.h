@@ -14,7 +14,9 @@
 // Stateful drag-to-edge Aero Snap controller. Never mutates window geometry
 // while Hyprland's drag is active (preventing drag fighting and snap-back);
 // shows a live preview overlay when the pointer enters an edge or corner
-// hotzone and commits the snap only once the mouse button is actually released.
+// hotzone and commits the snap only once mouse release is mathematically
+// confirmed (via mouse-up event or inward pointer divergence past the initial
+// grab offset while window.at remains stationary).
 class DragSnapController : public QObject {
     Q_OBJECT
 
@@ -40,6 +42,7 @@ signals:
 
 private:
     MonitorInfo monitorForCursor(const QPoint &cursor, int fallbackMonitorId) const;
+    bool isReleasedByOffset(const QPoint &winPos, const QPoint &cursor) const;
     void updatePreviewForSample(const DragSample &sample);
     void clearPreview();
     void commitDrop();
@@ -57,9 +60,11 @@ private:
     bool m_dragging = false;
     bool m_dragMovedFar = false;
     WindowInfo m_dragOriginWindow;
+    // Constant pointer-to-window grab offset recorded at drag start.
+    QPoint m_grabOffset;
     QPoint m_lastWindowPos;
     QPoint m_lastCursorPos;
-    int m_decoupledTicks = 0;
+    int m_releaseConfirmTicks = 0;
     int m_idleStillMs = 0;
     int m_cooldownMs = 0;
 

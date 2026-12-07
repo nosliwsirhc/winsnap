@@ -6,6 +6,7 @@ namespace {
 constexpr int kIdleStillResetMs = 500;
 constexpr int kPostSnapCooldownMs = 550;
 constexpr int kSameZonePullAwayPx = 40;
+constexpr int kReleaseDivergencePx = 10;
 
 bool nearRect(const WindowInfo &w, const QRect &r, int tolerance) {
     return qAbs(w.x - r.x()) <= tolerance && qAbs(w.y - r.y()) <= tolerance && qAbs(w.width - r.width()) <= tolerance
@@ -37,6 +38,33 @@ void DragSnapController::onMouseDown(const DragSample &sample) {
     m_baselineCursor = sample.cursorPos;
     m_lastWindowPos = QPoint(sample.window.x, sample.window.y);
     m_lastCursorPos = sample.cursorPos;
+}
+
+bool DragSnapController::isReleasedByOffset(const QPoint &winPos, const QPoint &cursor) const {
+    // While Hyprland is dragging the window, `cursor - m_grabOffset` tracks
+    // `winPos` 1:1 unless hyprbars' keepTitlebarReachable() clamps the window
+    // outward against a screen edge. Clamping at an edge can ONLY keep `winPos`
+    // inward of `expectedWinPos`; moving the cursor inward past `winPos` while
+    // `winPos` stays frozen is mathematically impossible while the button is held.
+    const QPoint expectedWinPos = cursor - m_grabOffset;
+    const int errX = expectedWinPos.x() - winPos.x();
+    const int errY = expectedWinPos.y() - winPos.y();
+
+    const bool clampedLeft = (m_activeZone == "left" || m_activeZone == "top-left" || m_activeZone == "bottom-left");
+    const bool clampedRight =
+        (m_activeZone == "right" || m_activeZone == "top-right" || m_activeZone == "bottom-right");
+    const bool clampedTop =
+        (m_activeZone == "maximize" || m_activeZone == "top" || m_activeZone == "top-left" || m_activeZone == "top-right");
+    const bool clampedBottom =
+        (m_activeZone == "bottom" || m_activeZone == "bottom-left" || m_activeZone == "bottom-right");
+
+    const bool divergedX = clampedLeft ? (errX >= kReleaseDivergencePx)
+                                       : (clampedRight ? (errX <= -kReleaseDivergencePx)
+                                                       : (qAbs(errX) >= kReleaseDivergencePx));
+    const bool divergedY = clampedTop ? (errY >= kReleaseDivergencePx)
+                                      : (clampedBottom ? (errY <= -kReleaseDivergencePx)
+                                                       : (qAbs(errY) >= kReleaseDivergencePx));
+    return divergedX || divergedY;
 }
 
 void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
@@ -98,7 +126,8 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
             m_dragging = true;
             m_dragMovedFar = (movedX + movedY) >= kSameZonePullAwayPx;
             m_dragOriginWindow = m_baselineWindow;
-            m_decoupledTicks = 0;
+            m_grabOffset = sample.cursorPos - winPos;
+            m_releaseConfirmTicks = 0;
             m_idleStillMs = 0;
             m_lastWindowPos = winPos;
             m_lastCursorPos = sample.cursorPos;
@@ -122,28 +151,23 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
         m_dragMovedFar = true;
 
     const int winDelta = qAbs(winPos.x() - m_lastWindowPos.x()) + qAbs(winPos.y() - m_lastWindowPos.y());
-    const int curDx = sample.cursorPos.x() - m_lastCursorPos.x();
-    const int curDy = sample.cursorPos.y() - m_lastCursorPos.y();
-    const int curDelta = qAbs(curDx) + qAbs(curDy);
+    const int curDelta = qAbs(sample.cursorPos.x() - m_lastCursorPos.x())
+                         + qAbs(sample.cursorPos.y() - m_lastCursorPos.y());
 
-    const MonitorInfo mon = monitorForCursor(sample.cursorPos, win.monitorId);
-    const QRect usable = mon.usableArea();
-    const bool pushingIntoTopBar = (curDx == 0 && curDy < 0 && sample.cursorPos.y() <= usable.top() + m_edgeMargin);
+    // Keep the grab offset calibrated while moving freely in open space.
+    if (winDelta > 0 && m_activeZone.isEmpty())
+        m_grabOffset = sample.cursorPos - winPos;
 
-    // While Hyprland is dragging a floating window, window.at moves 1:1 with
-    // cursorPos. The moment the pointer moves while window.at stays frozen,
-    // Hyprland's drag has definitively ended — commit the snap using the zone
-    // active right before decoupling so moving off the edge still snaps cleanly.
-    if (winDelta == 0 && curDelta >= 2 && !pushingIntoTopBar) {
-        if (++m_decoupledTicks >= 2) {
+    if (winDelta == 0 && isReleasedByOffset(winPos, sample.cursorPos)) {
+        if (++m_releaseConfirmTicks >= 2) {
             commitDrop();
             return;
         }
-        // Do not clear or alter the active preview zone while verifying release.
+        // Keep the active preview zone intact while confirming release.
         m_lastCursorPos = sample.cursorPos;
         return;
     }
-    m_decoupledTicks = 0;
+    m_releaseConfirmTicks = 0;
 
     // Outside any snap zone, stop tracking once the drag settles in open space.
     if (m_activeZone.isEmpty() && winDelta == 0 && curDelta <= 1) {
@@ -169,7 +193,7 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
 void DragSnapController::onMouseUp(const DragSample &sample) {
     if (m_dragging) {
         if (sample.ok && sample.hasWindow && sample.window.address == m_dragOriginWindow.address
-            && m_decoupledTicks == 0) {
+            && m_releaseConfirmTicks == 0) {
             updatePreviewForSample(sample);
         }
         commitDrop();
@@ -266,7 +290,7 @@ void DragSnapController::resetDrag() {
     m_dragging = false;
     m_dragMovedFar = false;
     m_hasBaseline = false;
-    m_decoupledTicks = 0;
+    m_releaseConfirmTicks = 0;
     m_idleStillMs = 0;
     clearPreview();
 }
