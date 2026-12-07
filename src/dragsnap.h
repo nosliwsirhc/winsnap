@@ -64,7 +64,6 @@ private:
     QPoint m_grabOffset;
     QPoint m_lastWindowPos;
     QPoint m_lastCursorPos;
-    int m_releaseConfirmTicks = 0;
     int m_idleStillMs = 0;
     int m_cooldownMs = 0;
 

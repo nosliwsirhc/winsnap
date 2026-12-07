@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QRegularExpression>
 
 namespace {
 
@@ -180,6 +181,36 @@ void removeMouseHooks(const QString &socketPath) {
         "if _G.__winsnap_super_down then _G.__winsnap_super_down:remove(); _G.__winsnap_super_down = nil end; "
         "if _G.__winsnap_super_up then _G.__winsnap_super_up:remove(); _G.__winsnap_super_up = nil end");
     request(socketPath, lua);
+}
+
+bool snapWindow(const QString &socketPath, const QString &address, const SnapRect &rect, bool wasFloating,
+                int fullscreenMode) {
+    static const QRegularExpression validAddr(QStringLiteral("^0x[0-9a-fA-F]+$"));
+    if (!validAddr.match(address).hasMatch())
+        return false;
+
+    QStringList cmds;
+    const QString winArg = QStringLiteral("window = \"address:%1\"").arg(address);
+    if (fullscreenMode == 1)
+        cmds << QStringLiteral("dispatch hl.dsp.window.fullscreen({ mode = \"maximized\", action = \"unset\", %1 })")
+                    .arg(winArg);
+    else if (fullscreenMode >= 2)
+        cmds << QStringLiteral("dispatch hl.dsp.window.fullscreen({ mode = \"fullscreen\", action = \"unset\", %1 })")
+                    .arg(winArg);
+    if (!wasFloating)
+        cmds << QStringLiteral("dispatch hl.dsp.window.float({ action = \"on\", %1 })").arg(winArg);
+    cmds << QStringLiteral("dispatch hl.dsp.window.resize({ x = %1, y = %2, relative = false, %3 })")
+                .arg(rect.width)
+                .arg(rect.height)
+                .arg(winArg);
+    cmds << QStringLiteral("dispatch hl.dsp.window.move({ x = %1, y = %2, relative = false, %3 })")
+                .arg(rect.x)
+                .arg(rect.y)
+                .arg(winArg);
+
+    const QByteArray batch = QByteArrayLiteral("[[BATCH]]") + cmds.join(QStringLiteral(" ; ")).toUtf8();
+    const QByteArray resp = request(socketPath, batch);
+    return !resp.trimmed().isEmpty() && !resp.toLower().contains("error") && !resp.toLower().contains("unknown");
 }
 
 } // namespace HyprSocket

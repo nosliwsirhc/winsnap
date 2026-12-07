@@ -6,7 +6,7 @@ namespace {
 constexpr int kIdleStillResetMs = 500;
 constexpr int kPostSnapCooldownMs = 550;
 constexpr int kSameZonePullAwayPx = 40;
-constexpr int kReleaseDivergencePx = 6;
+constexpr int kReleaseDivergencePx = 5;
 
 bool nearRect(const WindowInfo &w, const QRect &r, int tolerance) {
     return qAbs(w.x - r.x()) <= tolerance && qAbs(w.y - r.y()) <= tolerance && qAbs(w.width - r.width()) <= tolerance
@@ -131,7 +131,6 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
             m_dragMovedFar = (movedX + movedY) >= kSameZonePullAwayPx;
             m_dragOriginWindow = m_baselineWindow;
             m_grabOffset = sample.cursorPos - winPos;
-            m_releaseConfirmTicks = 0;
             m_idleStillMs = 0;
             m_lastWindowPos = winPos;
             m_lastCursorPos = sample.cursorPos;
@@ -163,15 +162,9 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
         m_grabOffset = sample.cursorPos - winPos;
 
     if (winDelta == 0 && isReleasedByOffset(winPos, sample.cursorPos)) {
-        if (++m_releaseConfirmTicks >= 2) {
-            commitDrop();
-            return;
-        }
-        // Keep the active preview zone intact while confirming release.
-        m_lastCursorPos = sample.cursorPos;
+        commitDrop();
         return;
     }
-    m_releaseConfirmTicks = 0;
 
     // Outside any snap zone, stop tracking once the drag settles in open space.
     if (m_activeZone.isEmpty() && winDelta == 0 && curDelta <= 1) {
@@ -196,10 +189,8 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
 
 void DragSnapController::onMouseUp(const DragSample &sample) {
     if (m_dragging) {
-        if (sample.ok && sample.hasWindow && sample.window.address == m_dragOriginWindow.address
-            && m_releaseConfirmTicks == 0) {
+        if (sample.ok && sample.hasWindow && sample.window.address == m_dragOriginWindow.address)
             updatePreviewForSample(sample);
-        }
         commitDrop();
     } else {
         resetDrag();
@@ -294,7 +285,6 @@ void DragSnapController::resetDrag() {
     m_dragging = false;
     m_dragMovedFar = false;
     m_hasBaseline = false;
-    m_releaseConfirmTicks = 0;
     m_idleStillMs = 0;
     clearPreview();
 }

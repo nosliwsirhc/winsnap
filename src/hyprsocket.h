@@ -29,5 +29,7 @@ DragSample parseDragSample(const QByteArray &batchOutput, bool hyprbarsEnabled);
 // and snaps the instant the mouse button is released. Never edits config files.
 bool installMouseHooks(const QString &socketPath);
 void removeMouseHooks(const QString &socketPath);
+bool snapWindow(const QString &socketPath, const QString &address, const SnapRect &rect, bool wasFloating,
+                int fullscreenMode);
 
 } // namespace HyprSocket

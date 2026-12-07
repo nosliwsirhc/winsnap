@@ -494,10 +494,9 @@ private slots:
         QCOMPARE(snapCount, 1);
         QVERIFY(ctrl.isDragging());
 
-        // Once released, moving the pointer inward past expectedWinPos (cursor.x - 300 < 1400 - 10)
-        // proves the mouse button is up and commits the snap to Right Half cleanly.
+        // Once released, moving the pointer inward past expectedWinPos (cursor.x - 300 < 1400 - 5)
+        // proves the mouse button is up and commits the snap to Right Half cleanly in one tick.
         ctrl.onSample(makeSample(1400, 500, 800, 600, 1680, 510), 25);
-        ctrl.onSample(makeSample(1400, 500, 800, 600, 1660, 510), 25);
         QCOMPARE(snapCount, 2);
         QCOMPARE(snappedZone, QString("right"));
 

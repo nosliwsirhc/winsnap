@@ -1,6 +1,7 @@
 // winsnap — snap floating windows into screen zones on Hyprland.
 
 #include <QCoreApplication>
+#include <QEventLoopLocker>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -72,6 +73,9 @@ int main(int argc, char *argv[]) {
     // Background drag-to-edge Aero Snap service with Wayland layer-shell preview.
     if (argc > 1 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("daemon")) {
         app.setQuitOnLastWindowClosed(false);
+        // Keep the event loop refcount above zero while the overlay window is
+        // hidden so transient QEventLoopLockers never quit the daemon.
+        QEventLoopLocker keepDaemonAlive;
         QQuickStyle::setStyle("Material");
         installSignalShutdown(app);
 

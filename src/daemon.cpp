@@ -22,10 +22,10 @@ DragSnapDaemon::DragSnapDaemon(QObject *parent)
     m_dragTimer.setInterval(25);
     connect(&m_dragTimer, &QTimer::timeout, this, &DragSnapDaemon::pollDragSample);
 
-    // Lightweight 80 ms watch used only when floating windows exist on the
+    // Lightweight 50 ms watch used only when floating windows exist on the
     // active workspace, catching titlebar drags even if a compositor plugin
     // consumes the initial mouse-down event.
-    m_watchTimer.setInterval(80);
+    m_watchTimer.setInterval(50);
     connect(&m_watchTimer, &QTimer::timeout, this, &DragSnapDaemon::pollDragSample);
 
     connect(&m_hypr, &HyprClient::snapshotReady, this, &DragSnapDaemon::applySnapshot);
@@ -51,7 +51,8 @@ DragSnapDaemon::DragSnapDaemon(QObject *parent)
                                          .arg(rect.y);
                 m_undo.reload();
                 m_undo.recordBeforeSnap(address, beforeDrag);
-                m_hypr.snapWindow(address, rect, wasFloating, fullscreenMode);
+                if (!HyprSocket::snapWindow(m_cmdSocket, address, rect, wasFloating, fullscreenMode))
+                    m_hypr.snapWindow(address, rect, wasFloating, fullscreenMode);
                 m_contextDebounce.start();
             });
 
