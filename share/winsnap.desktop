@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Winsnap
+Comment=Snap floating windows into screen zones
+Comment[da]=Fastgør flydende vinduer i skærmzoner
+Comment[ar]=محاذاة النوافذ العائمة إلى مناطق الشاشة
+Exec=winsnap %f
+Icon=winsnap
+Terminal=false
+Categories=Utility;
+StartupWMClass=winsnap
