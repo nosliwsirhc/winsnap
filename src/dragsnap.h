@@ -30,6 +30,10 @@ public:
     void onMouseDown(const DragSample &sample);
     void onSample(const DragSample &sample, int elapsedMs = 25);
     void onMouseUp(const DragSample &sample);
+    // Exact compositor-driven move-drag signals from winsnap-hypr.so, covering
+    // both floating and tiled windows (including Super + Left Drag on tiles).
+    void onDragMove(const DragSample &sample, bool draggingTiled);
+    void onDragEnd(const DragSample &sample);
     void cancel();
 
     bool isDragging() const { return m_dragging; }
@@ -61,6 +65,8 @@ private:
 
     bool m_dragging = false;
     bool m_dragMovedFar = false;
+    bool m_draggedTiled = false;
+    bool m_dragDrivenByCompositor = false;
     WindowInfo m_dragOriginWindow;
     // Constant pointer-to-window grab offset recorded at drag start.
     QPoint m_grabOffset;

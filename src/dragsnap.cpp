@@ -189,7 +189,52 @@ void DragSnapController::onSample(const DragSample &sample, int elapsedMs) {
     updatePreviewForSample(sample);
 }
 
+void DragSnapController::onDragMove(const DragSample &sample, bool draggingTiled) {
+    if (!sample.ok || !sample.hasWindow || sample.window.fullscreen != 0)
+        return;
+
+    const WindowInfo &win = sample.window;
+    const QPoint winPos(win.x, win.y);
+
+    if (!m_dragging || m_dragOriginWindow.address != win.address) {
+        m_cooldownMs = 0;
+        m_dragging = true;
+        m_dragMovedFar = true;
+        m_dragDrivenByCompositor = true;
+        m_draggedTiled = draggingTiled || !win.floating;
+        m_dragOriginWindow = win;
+        if (m_draggedTiled)
+            m_dragOriginWindow.floating = false;
+        m_grabOffset = sample.cursorPos - winPos;
+        m_idleStillMs = 0;
+    } else {
+        m_dragDrivenByCompositor = true;
+        if (draggingTiled || !win.floating) {
+            m_draggedTiled = true;
+            m_dragOriginWindow.floating = false;
+        }
+    }
+
+    m_lastWindowPos = winPos;
+    m_lastCursorPos = sample.cursorPos;
+    updatePreviewForSample(sample);
+}
+
+void DragSnapController::onDragEnd(const DragSample &sample) {
+    if (m_dragging) {
+        if (sample.ok && sample.hasWindow && sample.window.address == m_dragOriginWindow.address)
+            updatePreviewForSample(sample);
+        commitDrop();
+    } else {
+        resetDrag();
+    }
+}
+
 void DragSnapController::onMouseUp(const DragSample &sample) {
+    // When Hyprland's CDragStateController owns the drag, wait for onDragEnd
+    // (m_events.ended) so Hyprland finishes dragEnd() before we float and snap.
+    if (m_dragging && m_dragDrivenByCompositor)
+        return;
     if (m_dragging) {
         if (sample.ok && sample.hasWindow && sample.window.address == m_dragOriginWindow.address)
             updatePreviewForSample(sample);
@@ -271,6 +316,7 @@ void DragSnapController::clearPreview() {
 void DragSnapController::commitDrop() {
     const bool shouldSnap = m_dragging && m_previewVisible && !m_activeZone.isEmpty() && m_activeRect.has_value();
     const WindowInfo origin = m_dragOriginWindow;
+    const bool draggedTiled = m_draggedTiled;
     const QString zone = m_activeZone;
     const SnapRect rect = m_activeRect.value_or(SnapRect{});
 
@@ -278,14 +324,17 @@ void DragSnapController::commitDrop() {
 
     if (shouldSnap) {
         m_cooldownMs = kPostSnapCooldownMs;
-        const WindowGeometry before{origin.x, origin.y, origin.width, origin.height, origin.floating};
-        emit snapRequested(origin.address, zone, rect, before, origin.floating, origin.fullscreen);
+        const bool wasFloating = origin.floating && !draggedTiled;
+        const WindowGeometry before{origin.x, origin.y, origin.width, origin.height, wasFloating};
+        emit snapRequested(origin.address, zone, rect, before, wasFloating, origin.fullscreen);
     }
 }
 
 void DragSnapController::resetDrag() {
     m_dragging = false;
     m_dragMovedFar = false;
+    m_draggedTiled = false;
+    m_dragDrivenByCompositor = false;
     m_hasBaseline = false;
     m_idleStillMs = 0;
     clearPreview();

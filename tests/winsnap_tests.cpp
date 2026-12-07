@@ -413,6 +413,7 @@ private slots:
         QString snappedAddr, snappedZone;
         SnapRect snappedRect;
         WindowGeometry snappedBefore;
+        bool snappedWasFloating = true;
         int snapCount = 0;
 
         connect(&ctrl, &DragSnapController::previewUpdated, this,
@@ -421,13 +422,14 @@ private slots:
                     lastPreviewZone = zone;
                 });
         connect(&ctrl, &DragSnapController::snapRequested, this,
-                [&](const QString &addr, const QString &zone, const SnapRect &rect, const WindowGeometry &before, bool,
-                    int) {
+                [&](const QString &addr, const QString &zone, const SnapRect &rect, const WindowGeometry &before,
+                    bool wasFloating, int) {
                     ++snapCount;
                     snappedAddr = addr;
                     snappedZone = zone;
                     snappedRect = rect;
                     snappedBefore = before;
+                    snappedWasFloating = wasFloating;
                 });
 
         auto makeSample = [](int wx, int wy, int ww, int wh, int cx, int cy, bool floating = true) {
@@ -503,6 +505,17 @@ private slots:
         // Post-snap cooldown ignores the window's snap animation.
         ctrl.onSample(makeSample(871, 74, 800, 600, 1650, 510), 50);
         QVERIFY(!ctrl.isDragging());
+
+        // Dragging a tiled window to the right edge via Hyprland's DragController
+        // previews Right Half and converts it to floating (wasFloating == false) on release.
+        ctrl.onDragMove(makeSample(12, 44, 1704, 1061, 1720, 510, false), true);
+        QVERIFY(ctrl.isDragging());
+        QVERIFY(lastVisible);
+        QCOMPARE(lastPreviewZone, QString("right"));
+        ctrl.onDragEnd(makeSample(12, 44, 1704, 1061, 1720, 510, false));
+        QCOMPARE(snapCount, 3);
+        QCOMPARE(snappedZone, QString("right"));
+        QVERIFY(!snappedWasFloating);
     }
 
     void hyprSocketParsesBatchSample() {

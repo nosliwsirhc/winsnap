@@ -65,17 +65,27 @@ DragSnapDaemon::DragSnapDaemon(QObject *parent)
     connect(&m_controller, &DragSnapController::snapRequested, this,
             [this](const QString &address, const QString &zone, const SnapRect &rect, const WindowGeometry &beforeDrag,
                    bool wasFloating, int fullscreenMode) {
-                qInfo().noquote() << QStringLiteral("Winsnap: snapping %1 to %2 (%3x%4+%5+%6)")
+                qInfo().noquote() << QStringLiteral("Winsnap: snapping %1 to %2 (%3x%4+%5+%6, wasFloating=%7)")
                                          .arg(address, zone)
                                          .arg(rect.width)
                                          .arg(rect.height)
                                          .arg(rect.x)
-                                         .arg(rect.y);
+                                         .arg(rect.y)
+                                         .arg(wasFloating ? QStringLiteral("true") : QStringLiteral("false"));
                 m_undo.reload();
                 m_undo.recordBeforeSnap(address, beforeDrag);
-                if (!HyprSocket::snapWindow(m_cmdSocket, address, rect, wasFloating, fullscreenMode))
-                    m_hypr.snapWindow(address, rect, wasFloating, fullscreenMode);
-                m_contextDebounce.start();
+                auto applySnap = [this, address, rect, wasFloating, fullscreenMode] {
+                    if (!HyprSocket::snapWindow(m_cmdSocket, address, rect, wasFloating, fullscreenMode))
+                        m_hypr.snapWindow(address, rect, wasFloating, fullscreenMode);
+                    m_contextDebounce.start();
+                };
+                if (!wasFloating) {
+                    // Let Hyprland's dragEnd() finish returning before floating
+                    // and placing the formerly tiled window.
+                    QTimer::singleShot(15, this, applySnap);
+                } else {
+                    applySnap();
+                }
             });
 
     connect(&m_hypr, &HyprClient::commandFinished, this, [](bool ok, const QString &error) {
@@ -228,6 +238,22 @@ void DragSnapDaemon::handleEventBytes(const QByteArray &chunk) {
 }
 
 void DragSnapDaemon::handleEventLine(const QByteArray &line) {
+    if (line.startsWith("custom>>winsnap_drag_move,")) {
+        const bool draggingTiled = line.endsWith(",1");
+        const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
+        m_controller.onDragMove(sample, draggingTiled);
+        return;
+    }
+
+    if (line == "custom>>winsnap_drag_end") {
+        m_mouseDown = false;
+        m_dragTimer.stop();
+        const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
+        m_controller.onDragEnd(sample);
+        updateWatchTimer();
+        return;
+    }
+
     if (line == "custom>>winsnap_btn_down" || line == "custom>>winsnap_down") {
         m_mouseDown = true;
         const DragSample sample = HyprSocket::queryDragSample(m_cmdSocket, m_lastSnapshot.hyprbarsEnabled);
